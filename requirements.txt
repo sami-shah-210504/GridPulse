@@ -12,3 +12,6 @@ pytest==8.3.2
 ruff==0.5.5
 dvc==3.67.1
 feast==0.68.0
+dagshub==0.7.3
+joblib==1.6.0
+mlflow==3.18.0

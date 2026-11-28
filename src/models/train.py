@@ -1,37 +1,33 @@
-"""Compare the baseline, XGBoost, LightGBM and Random Forest on the validation set.
+"""Compare baselines and three models on validation data from Feast.
 
-Training data comes from the Feast feature store (feature_store.retrieve).
-The test set is split off here but not touched; it is used once, at the end.
+Split sizes, target and the quality gate come from configs/pipeline_config.yaml,
+and the split is the shared time_split from preprocessing. The test set is split
+off but not used here. If the best model fails the gate, nothing is saved and the
+script exits non-zero.
 """
+import json
 import logging
+import sys
 import time
+from pathlib import Path
 
+import joblib
 import lightgbm as lgb
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 from xgboost import XGBRegressor
 
 from feature_store.retrieve import get_training_data
+from src.features.preprocessing import time_split
 from src.models.baseline import score_baseline
-from src.models.evaluate import compute_metrics, load_min_r2, passes_gate
+from src.models.evaluate import compute_metrics, passes_gate
+from src.utils.config import PROJECT_ROOT, load_config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 log = logging.getLogger(__name__)
 
 ID_COLS = ["region", "timestamp"]
-TARGET = "demand_mwh"
 SEED = 42
-
-
-def chronological_split(df, train=0.70, val=0.15):
-    df = df.sort_values("timestamp").reset_index(drop=True)
-    n = len(df)
-    i, j = int(n * train), int(n * (train + val))
-    return df.iloc[:i], df.iloc[i:j], df.iloc[j:]
-
-
-def get_xy(df):
-    return df.drop(columns=ID_COLS + [TARGET]), df[TARGET]
 
 
 def build_models():
@@ -63,45 +59,63 @@ def fit(name, model, X_train, y_train, X_val, y_val):
     return model
 
 
-def main():
+def main() -> int:
+    cfg = load_config()
+    target = cfg["model"]["target"]
+    min_r2 = float(cfg["model"]["min_r2"])
+    split = cfg["split"]
+
     df = get_training_data()
-    train_df, val_df, test_df = chronological_split(df)
+    train_df, val_df, test_df = time_split(df, split["train_frac"], split["val_frac"])
     for name, part in [("train", train_df), ("val", val_df), ("test", test_df)]:
         log.info("%-5s %6d rows  %s -> %s", name, len(part),
                  part["timestamp"].min(), part["timestamp"].max())
 
-    X_train, y_train = get_xy(train_df)
-    X_val, y_val = get_xy(val_df)
+    drop = ID_COLS + [target]
+    X_train, y_train = train_df.drop(columns=drop), train_df[target]
+    X_val, y_val = val_df.drop(columns=drop), val_df[target]
     log.info("Features: %d", X_train.shape[1])
 
-    results = {
-        "baseline_lag168": score_baseline(val_df, "demand_lag_168"),
-        "baseline_lag24": score_baseline(val_df, "demand_lag_24"),
-        "baseline_lag1": score_baseline(val_df, "demand_lag_1"),
+    baselines = {
+        f"baseline_lag{k}": score_baseline(val_df, f"demand_lag_{k}") for k in (168, 24, 1)
     }
-    best_name, best_model = None, None
-
+    results = dict(baselines)
+    fitted = {}
     for name, model in build_models().items():
         start = time.time()
         fit(name, model, X_train, y_train, X_val, y_val)
-        secs = time.time() - start
         metrics = compute_metrics(y_val, model.predict(X_val))
-        metrics["train_secs"] = secs
+        metrics["train_secs"] = float(time.time() - start)
         results[name] = metrics
-        log.info("%-14s r2=%.4f rmse=%.1f (%.1fs)", name, metrics["r2"], metrics["rmse"], secs)
-        if best_name is None or metrics["r2"] > results[best_name]["r2"]:
-            best_name, best_model = name, model
+        fitted[name] = model
+        log.info("%-14s r2=%.4f rmse=%.1f (%.1fs)", name, metrics["r2"], metrics["rmse"],
+                 metrics["train_secs"])
 
     print("\nValidation results")
     print(pd.DataFrame(results).T.round(4).to_string())
 
-    min_r2 = load_min_r2()
-    best = results[best_name]
+    best_name = max(fitted, key=lambda n: results[n]["r2"])
+    best, best_model = results[best_name], fitted[best_name]
+    best_base = max(v["r2"] for v in baselines.values())
+    gate_ok = passes_gate(best, min_r2)
+    base_ok = best["r2"] > best_base
     log.info("Best model: %s (val R2 %.4f)", best_name, best["r2"])
-    log.info("Gate (R2 >= %.2f): %s", min_r2, "PASS" if passes_gate(best, min_r2) else "FAIL")
-    best_base = max(v["r2"] for k, v in results.items() if k.startswith("baseline"))
-    log.info("Beats best baseline (R2 %.4f): %s", best_base, best["r2"] > best_base)
+    log.info("Gate (R2 >= %g): %s", min_r2, "PASS" if gate_ok else "FAIL")
+    log.info("Beats best baseline (R2 %.4f): %s", best_base, base_ok)
+    if not (gate_ok and base_ok):
+        log.error("Quality gate failed: model not saved")
+        return 1
+
+    root = Path(PROJECT_ROOT)
+    (root / "models").mkdir(exist_ok=True)
+    (root / "reports").mkdir(exist_ok=True)
+    joblib.dump(best_model, root / "models" / "model.joblib")
+    with open(root / "reports" / "train_metrics.json", "w") as f:
+        json.dump({"best_model": best_name, "features": list(X_train.columns),
+                   "validation": results}, f, indent=2)
+    log.info("Saved models/model.joblib and reports/train_metrics.json")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
