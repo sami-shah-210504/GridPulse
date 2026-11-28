@@ -61,3 +61,76 @@ stages:
       hash: md5
       md5: f0bf35064564b64dde0449af01b3c9c0
       size: 1405333
+  train:
+    cmd: cd feature_store/feature_repo && feast apply && cd ../.. && python -m 
+      src.models.train
+    deps:
+    - path: configs/best_params.json
+      hash: md5
+      md5: 5c6f1784f7c3734a35ddd33cd4e0db0b
+      size: 780
+    - path: configs/pipeline_config.yaml
+      hash: md5
+      md5: 78418b8b062c188590850bc4f56e8551
+      size: 451
+    - path: data/processed/energy_features.parquet
+      hash: md5
+      md5: f0bf35064564b64dde0449af01b3c9c0
+      size: 1405333
+    - path: feature_store/feature_repo/entities.py
+      hash: md5
+      md5: 98ed9ef151ab155cd493bdc98af1385f
+      size: 225
+    - path: feature_store/feature_repo/feature_store.yaml
+      hash: md5
+      md5: 5bd2773840f8341a3d561aebc11795d9
+      size: 184
+    - path: feature_store/feature_repo/feature_views.py
+      hash: md5
+      md5: 2eb45768311790c79a426ee5afc5f062
+      size: 554
+    - path: feature_store/feature_repo/features.py
+      hash: md5
+      md5: 48bbc800a25ea4ba1fc3f1e9b0c6e893
+      size: 797
+    - path: feature_store/retrieve.py
+      hash: md5
+      md5: 5c6fb5e6a959d4d1531248f3dba9ee2d
+      size: 2512
+    - path: src/features/preprocessing.py
+      hash: md5
+      md5: 2d5bfea3ce8961faa6b64678876ec979
+      size: 6608
+    - path: src/models/baseline.py
+      hash: md5
+      md5: aa3a90fc874e39684b85a06f9f7445b1
+      size: 276
+    - path: src/models/common.py
+      hash: md5
+      md5: 3183cf3e1fa8265c18b6fccb59bac5d1
+      size: 1487
+    - path: src/models/evaluate.py
+      hash: md5
+      md5: c37d61e6c6c11797d69cd7dc0483b85b
+      size: 635
+    - path: src/models/tracking.py
+      hash: md5
+      md5: a760cc377f4ce94954b271b217d8ebe3
+      size: 2974
+    - path: src/models/train.py
+      hash: md5
+      md5: 46c598703a5ad785d72aa62bcac734e4
+      size: 6139
+    - path: src/utils/config.py
+      hash: md5
+      md5: 4ebe94bdeef9168a3c79a099fa352b8f
+      size: 592
+    outs:
+    - path: models/model.joblib
+      hash: md5
+      md5: 999b45eadd2b29d655805566fdb1a206
+      size: 656173
+    - path: reports/train_metrics.json
+      hash: md5
+      md5: 1c7558b81c3ece707cba923af7ae755d
+      size: 1991
