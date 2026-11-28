@@ -54,6 +54,9 @@ python -m src.features.preprocessing  # features -> data/processed/energy_featur
 (cd feature_store/feature_repo && feast apply)   # register features
 python -m feature_store.materialize   # offline -> online store
 python -m feature_store.retrieve      # retrieval demo
+python -m feature_store.generate_docs  # docs/feature_documentation.md
+python -m src.models.tune              # tuning -> configs/best_params.json
+python -m src.models.train             # select, gate, save, register (needs .env for MLflow)
 ```
 
 Both commands read their settings from `configs/pipeline_config.yaml` (region, date range, weather location, file paths). Validation exits with an error if the data fails a mandatory check, so a bad dataset never reaches training.
@@ -100,7 +103,7 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [x] DVC data versioning and DagsHub
 - [x] Preprocessing and feature engineering
 - [x] Feast feature store
-- [ ] Training, tuning and MLflow tracking
+- [x] Training, tuning and MLflow tracking
 - [ ] Automated tests
 - [ ] Flask API and BentoML serving
 - [ ] Docker and Docker Compose
