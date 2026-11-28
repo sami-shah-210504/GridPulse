@@ -6,8 +6,7 @@ stages:
     - src/data/validation.py
     - src/utils/config.py
     outs:
-    - reports/validation_report.json:
-        cache: false
+    - reports/validation_report.json
 
   preprocess:
     cmd: python -m src.features.preprocessing
