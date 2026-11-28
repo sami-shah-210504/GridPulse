@@ -2,23 +2,46 @@ stages:
   validate:
     cmd: python -m src.data.validation
     deps:
-      - data/raw/energy_raw.csv
-      - src/data/validation.py
-      - src/utils/config.py
+    - data/raw/energy_raw.csv
+    - src/data/validation.py
+    - src/utils/config.py
     outs:
-      - reports/validation_report.json:
-          cache: false
+    - reports/validation_report.json:
+        cache: false
 
   preprocess:
     cmd: python -m src.features.preprocessing
     deps:
-      - data/raw/energy_raw.csv
-      - reports/validation_report.json
-      - src/features/preprocessing.py
-      - src/utils/config.py
+    - data/raw/energy_raw.csv
+    - reports/validation_report.json
+    - src/features/preprocessing.py
+    - src/utils/config.py
     params:
-      - configs/pipeline_config.yaml:
-          - data.eia_region
-          - features
+    - configs/pipeline_config.yaml:
+      - data.eia_region
+      - features
     outs:
-      - data/processed/energy_features.parquet
+    - data/processed/energy_features.parquet
+  train:
+    cmd: cd feature_store/feature_repo && feast apply && cd ../.. && python -m 
+      src.models.train
+    deps:
+    - configs/best_params.json
+    - configs/pipeline_config.yaml
+    - data/processed/energy_features.parquet
+    - feature_store/feature_repo/entities.py
+    - feature_store/feature_repo/feature_store.yaml
+    - feature_store/feature_repo/feature_views.py
+    - feature_store/feature_repo/features.py
+    - feature_store/retrieve.py
+    - src/features/preprocessing.py
+    - src/models/baseline.py
+    - src/models/common.py
+    - src/models/evaluate.py
+    - src/models/tracking.py
+    - src/models/train.py
+    - src/utils/config.py
+    outs:
+    - models/model.joblib
+    metrics:
+    - reports/train_metrics.json
