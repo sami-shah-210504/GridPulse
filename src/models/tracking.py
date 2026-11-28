@@ -77,10 +77,13 @@ def register(run_id: str, source: str) -> str:
     """Register the logged joblib file as a new model version tagged 'candidate'."""
     client = MlflowClient()
     try:
-        client.create_registered_model(MODEL_NAME)
-    except MlflowException as e:
-        if "already exists" not in str(e).lower():
-            raise
+        client.get_registered_model(MODEL_NAME)
+    except MlflowException:
+        try:
+            client.create_registered_model(MODEL_NAME)
+        except MlflowException as e:
+            if "already exist" not in str(e).lower():
+                raise
     mv = client.create_model_version(MODEL_NAME, source=source, run_id=run_id)
     client.set_registered_model_alias(MODEL_NAME, ALIAS, mv.version)
     return str(mv.version)
