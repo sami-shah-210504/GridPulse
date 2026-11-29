@@ -91,7 +91,14 @@ def detect_drift(reference: pd.DataFrame, current: pd.DataFrame,
 
 def write_evidently_report(reference: pd.DataFrame, current: pd.DataFrame,
                            features: list[str], path: Path) -> bool:
-    """HTML evidence report (Evidently >= 0.7). Returns False if unavailable."""
+    """HTML evidence report (Evidently >= 0.7). Returns False if unavailable.
+
+    Evidently is told to use the same rule as detect_drift() (PSI per column,
+    threshold PSI_THRESHOLD, dataset drift at DRIFT_SHARE_THRESHOLD). Without this
+    it applies its own defaults (Wasserstein distance, 50% of columns) and the HTML
+    can disagree with drift_report.json. Evidently bins differently, so per-column
+    scores can differ slightly; drift_report.json is the decision of record.
+    """
     try:
         from evidently import DataDefinition, Dataset, Report
         from evidently.presets import DataDriftPreset
@@ -99,7 +106,9 @@ def write_evidently_report(reference: pd.DataFrame, current: pd.DataFrame,
         log.warning("evidently not installed; skipping the HTML report")
         return False
     definition = DataDefinition(numerical_columns=features)
-    snapshot = Report([DataDriftPreset()]).run(
+    preset = DataDriftPreset(num_method="psi", num_threshold=PSI_THRESHOLD,
+                             drift_share=DRIFT_SHARE_THRESHOLD)
+    snapshot = Report([preset]).run(
         reference_data=Dataset.from_pandas(reference[features], data_definition=definition),
         current_data=Dataset.from_pandas(current[features], data_definition=definition),
     )

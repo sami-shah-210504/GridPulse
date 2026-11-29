@@ -152,3 +152,15 @@ def test_main_exit_1_on_errors(tmp_path):
     code, _ = run_main(tmp_path, make_table(), "--current-fraction", "0.5")  # overlaps the reference
     assert code == 1
     assert main(["--features-path", str(tmp_path / "missing.parquet"), "--no-html"]) == 1
+
+
+def test_evidently_report_is_written_with_our_rule(tmp_path):
+    pytest.importorskip("evidently")
+    from src.monitoring.monitor import write_evidently_report
+
+    ref = make_df(seed=0)
+    cur = simulate_shift(make_df(seed=1), temperature_delta=8.0, demand_factor=1.2)
+    path = tmp_path / "drift.html"
+    assert write_evidently_report(ref, cur, MONITORED, path) is True
+    html = path.read_text()
+    assert len(html) > 10_000 and "PSI" in html
