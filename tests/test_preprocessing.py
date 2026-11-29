@@ -142,7 +142,6 @@ def test_cyclical_encodings(features):
     np.testing.assert_allclose(
         features["month_sin"], np.sin(2 * np.pi * (features["month"] - 1) / 12), atol=1e-12
     )
-    np.testing.assert_allclose
     np.testing.assert_allclose(
         features["month_cos"], np.cos(2 * np.pi * (features["month"] - 1) / 12), atol=1e-12
     )
