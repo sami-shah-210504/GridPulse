@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import socket
 import time
 import uuid
 
@@ -33,6 +34,9 @@ from src.utils.logger import get_logger
 
 logger = get_logger("gridpulse.api")
 MAX_BODY_BYTES = 1_000_000
+# the container's hostname: the pod name in Kubernetes, the task's in ECS. Reported in
+# /health and the X-Served-By header so load balancing across replicas can be seen.
+INSTANCE = socket.gethostname()
 
 
 def _error(status: int, code: str, message: str, details=None):
@@ -83,6 +87,7 @@ def create_app(model: model_loader.LoadedModel | None = None, config: dict | Non
         latency_ms = (time.perf_counter() - g.start) * 1000
         m = state["model"]
         response.headers["X-Request-ID"] = g.request_id
+        response.headers["X-Served-By"] = INSTANCE
         if m is not None:
             response.headers["X-Model-Version"] = m.version
         logger.info("request_id=%s method=%s path=%s status=%d latency_ms=%.1f rows=%d model=%s",
@@ -105,8 +110,9 @@ def create_app(model: model_loader.LoadedModel | None = None, config: dict | Non
         m = state["model"]
         if m is None:
             return jsonify({"status": "unavailable", "model_loaded": False,
-                            "reason": state["load_error"] or "no model"}), 503
-        return jsonify({"status": "ok", "model_loaded": True, "model_version": m.version})
+                            "reason": state["load_error"] or "no model", "instance": INSTANCE}), 503
+        return jsonify({"status": "ok", "model_loaded": True, "model_version": m.version,
+                        "instance": INSTANCE})
 
     @app.get("/model-info")
     def model_info():

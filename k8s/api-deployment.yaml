@@ -1,0 +1,80 @@
+# GridPulse prediction API: 2 replicas of the image built by docker/Dockerfile.api.
+# The image is loaded into the kind cluster (kind load docker-image), not pulled.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gridpulse-api
+  labels:
+    app: gridpulse-api
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: gridpulse-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0          # never drop below the desired number of ready pods
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: gridpulse-api
+    spec:
+      automountServiceAccountToken: false     # the API never talks to Kubernetes
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001                      # the image's "app" user
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: gridpulse-api:local
+          imagePullPolicy: Never              # use the image loaded into kind
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: GUNICORN_WORKERS
+              value: "2"
+            - name: API_KEY                   # created by kubectl, never committed (docs/kubernetes.md)
+              valueFrom:
+                secretKeyRef:
+                  name: gridpulse-api-key
+                  key: API_KEY
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          # ready = the model is loaded (/health returns 503 otherwise); only ready
+          # pods receive traffic from the Service
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 3
+          # alive = the server answers at all; restart the container if it stops
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

@@ -1,0 +1,14 @@
+# Local Kubernetes cluster for GridPulse (kind = Kubernetes in Docker).
+#   kind create cluster --config k8s/kind-config.yaml
+# The API Service is a NodePort on 30080; this maps it to http://localhost:8080
+# on the host, bound to 127.0.0.1 so it is not reachable from the network.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: gridpulse
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 8080
+        listenAddress: "127.0.0.1"
+        protocol: TCP
