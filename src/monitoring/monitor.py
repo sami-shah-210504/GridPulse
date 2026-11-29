@@ -134,7 +134,9 @@ def split_reference_current(df: pd.DataFrame, reference_fraction: float,
     if "timestamp" in df:
         df = df.sort_values("timestamp")
     n = len(df)
-    return df.iloc[: int(n * reference_fraction)], df.iloc[n - int(n * current_fraction):]
+    # same boundary rule as time_split(), so with the default fractions the current
+    # data is exactly the test split the model was evaluated on
+    return df.iloc[: int(n * reference_fraction)], df.iloc[int(n * (1 - current_fraction)):]
 
 
 def main(argv=None) -> int:

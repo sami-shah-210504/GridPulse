@@ -99,6 +99,20 @@ def test_default_current_is_the_latest_period():
     assert cur["timestamp"].max() == make_table()["timestamp"].max()
 
 
+@pytest.mark.parametrize("n", [3000, 17376, 21720])  # synthetic, v1-data and v2-data sizes
+def test_default_periods_equal_the_train_and_test_splits(n):
+    from src.features.preprocessing import time_split
+    from src.utils.config import load_config
+
+    split = load_config()["split"]
+    table = make_table(n)
+    train, _, test = time_split(table, split["train_frac"], split["val_frac"])
+    ref, cur = split_reference_current(table, split["train_frac"],
+                                       round(1 - split["train_frac"] - split["val_frac"], 10))
+    pd.testing.assert_frame_equal(ref, train)
+    pd.testing.assert_frame_equal(cur, test)
+
+
 @pytest.mark.parametrize("ref_frac, cur_frac", [(0.9, 0.2), (0.0, 0.15), (0.7, 1.0)])
 def test_bad_fractions_are_rejected(ref_frac, cur_frac):
     with pytest.raises(ValueError):
