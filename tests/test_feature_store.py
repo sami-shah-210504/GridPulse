@@ -13,6 +13,16 @@ from feature_store.retrieve import (
 NON_FEATURES = ("timestamp", "region", "demand_mwh")
 
 
+import pathlib as _pathlib  # noqa: E402
+
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.skipif(
+    not (_pathlib.Path(__file__).resolve().parents[1] / "data" / "processed" / "energy_features.parquet").exists(),
+    reason="needs data/processed/energy_features.parquet (run dvc pull)",
+)
+
+
 @pytest.fixture(scope="module")
 def raw():
     return pd.read_parquet(DATA_PATH).sort_values("timestamp").reset_index(drop=True)
