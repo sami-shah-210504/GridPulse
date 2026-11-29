@@ -63,6 +63,12 @@ def test_api_requirements_use_the_same_pins_as_requirements_txt():
     assert {k: v for k, v in full.items() if k in api} == api
 
 
+def test_xgboost_is_installed_without_its_cuda_dependency():
+    # the same xgboost release as training, minus nvidia-nccl-cu12
+    assert "--no-deps" in DOCKERFILE and "grep '^xgboost==' requirements-api.txt" in DOCKERFILE
+    assert "import xgboost" in DOCKERFILE  # the build fails if xgboost cannot import
+
+
 def test_every_api_import_is_installed_in_the_image():
     third_party = set()
     for module in API_MODULES:

@@ -20,9 +20,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Dependencies first, so code changes do not reinstall them
+# Dependencies first, so code changes do not reinstall them. xgboost is installed
+# without its CUDA dependency (nvidia-nccl-cu12, ~200 MB), which only GPU training
+# uses; the import check proves every model type still loads.
 COPY requirements-api.txt .
-RUN pip install -r requirements-api.txt
+RUN grep -v '^xgboost==' requirements-api.txt > /tmp/requirements-no-xgb.txt \
+ && pip install -r /tmp/requirements-no-xgb.txt \
+ && pip install --no-deps "$(grep '^xgboost==' requirements-api.txt)" \
+ && python -c "import xgboost, lightgbm, sklearn; print('xgboost', xgboost.__version__)" \
+ && rm /tmp/requirements-no-xgb.txt
 
 # Code, config and the approved model (no data, no secrets: see .dockerignore)
 COPY configs/pipeline_config.yaml configs/
