@@ -53,6 +53,12 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt
+      - name: Check DagsHub secrets are set
+        run: |
+          if [ -z "$DAGSHUB_USER" ] || [ -z "$DAGSHUB_TOKEN" ]; then
+            echo "DAGSHUB_USER or DAGSHUB_TOKEN is missing or empty: add them under Settings > Secrets and variables > Actions"
+            exit 1
+          fi
       - name: Pull versioned data and model from DagsHub
         run: |
           dvc remote modify origin --local auth basic
