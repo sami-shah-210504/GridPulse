@@ -1,0 +1,17 @@
+# Development override: Flask's reloading dev server with the source, model and
+# metrics mounted from the working tree, so edits and a new `dvc pull` take effect
+# without rebuilding. Never use this for deployment.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+services:
+  api:
+    command: ["python", "-m", "flask", "--app", "src.serving.app:create_app()", "run",
+              "--host", "0.0.0.0", "--port", "8000", "--debug"]
+    environment:
+      LOG_LEVEL: debug
+    read_only: false
+    volumes:
+      - ./src:/app/src:ro
+      - ./configs:/app/configs:ro
+      - ./models:/app/models:ro
+      - ./reports/train_metrics.json:/app/reports/train_metrics.json:ro

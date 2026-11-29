@@ -1,0 +1,42 @@
+# Production-like local stack. Run `dvc pull` first (the model is baked into the image).
+#
+#   docker compose up --build -d          # API on http://localhost:8000
+#   docker compose --profile tracking up -d   # also a local MLflow server on :5000
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build   # development
+#
+# Prometheus and Grafana are added here in Step 14.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+      args:
+        MODEL_VERSION: ${MODEL_VERSION:-}
+        GIT_COMMIT: ${GIT_COMMIT:-}
+    image: gridpulse-api:local
+    ports:
+      - "127.0.0.1:8000:8000"     # local only; the cloud deployment controls exposure itself
+    environment:
+      LOG_LEVEL: info
+      GUNICORN_WORKERS: "2"
+    read_only: true                # the API writes nothing to disk
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  mlflow:
+    profiles: ["tracking"]        # only started with --profile tracking
+    build:
+      context: docker
+      dockerfile: Dockerfile.mlflow
+    image: gridpulse-mlflow:local
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - mlflow-data:/mlflow
+    restart: unless-stopped
+
+volumes:
+  mlflow-data:
