@@ -110,7 +110,7 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [ ] GitHub Actions CI/CD
 - [ ] Airflow and Kubeflow pipelines
 - [ ] Kubernetes deployment
-- [ ] AWS deployment
+- [x] AWS deployment (setup: docs/aws_deployment.md)
 - [ ] Monitoring (Prometheus, Grafana, Evidently)
 - [ ] Automated retraining, promotion and rollback
 ## Data versioning (DVC + DagsHub)
@@ -192,3 +192,9 @@ docker run --rm -p 127.0.0.1:8000:8000 --read-only --tmpfs /tmp gridpulse-api:lo
 | `MODEL_VERSION`, `GIT_COMMIT` | empty | Reported by `/model-info`; set as build arguments |
 
 CI builds the image only after the `model-gate` job passes, runs it read-only and runs `docker/smoke_test.sh` against it.
+
+## AWS deployment
+
+The API runs on Amazon ECS Fargate. `aws/gridpulse-stack.yaml` (CloudFormation) creates the network, ECR repository, ECS service, CloudWatch logs and alarm, and a GitHub OIDC deploy role; `.github/workflows/deploy.yml` builds, pushes, deploys and smoke-tests after CI passes on `main`. One-time setup, rollback, stopping and costs: [docs/aws_deployment.md](docs/aws_deployment.md).
+
+When `API_KEY` is set (it is in AWS, from SSM Parameter Store), `/predict` and `/model-info` need the header `X-API-Key`; `/health` stays open.

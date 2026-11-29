@@ -9,9 +9,16 @@ Production:   gunicorn -w 2 -b 0.0.0.0:8000 "src.serving.app:create_app()"
 
 Logging: one line per request with method, path, status, latency, number of rows
 and model version. Request bodies and prediction values are never logged.
+
+Access control: when the API_KEY environment variable is set (the AWS deployment
+injects it from SSM Parameter Store), /predict and /model-info require the header
+`X-API-Key: <key>`; /health stays open so health checks work. Several keys can be
+given comma-separated, which allows rotating a key without downtime. Without
+API_KEY (local development, CI) the API is open and logs a warning at start-up.
 """
 from __future__ import annotations
 
+import hmac
 import os
 import time
 import uuid
@@ -52,12 +59,24 @@ def create_app(model: model_loader.LoadedModel | None = None, config: dict | Non
             logger.error("Model not loaded: %s", exc)
 
     app.extensions["gridpulse"] = state
+    api_keys = [k.strip() for k in os.environ.get("API_KEY", "").split(",") if k.strip()]
+    if not api_keys:
+        logger.warning("API_KEY is not set: /predict and /model-info are open (development mode)")
+
+    def authorised() -> bool:
+        if not api_keys:
+            return True
+        given = request.headers.get("X-API-Key", "")
+        # compare against every key in constant time, so timing reveals nothing
+        return any(hmac.compare_digest(given.encode(), k.encode()) for k in api_keys)
 
     @app.before_request
     def _start():
         g.start = time.perf_counter()
         g.request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
         g.n_rows = 0
+        if request.path in ("/predict", "/model-info") and not authorised():
+            return _error(401, "unauthorized", "missing or invalid X-API-Key header")
 
     @app.after_request
     def _log(response):

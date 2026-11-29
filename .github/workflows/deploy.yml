@@ -1,0 +1,204 @@
+name: Deploy
+
+# Deploys the API to Amazon ECS Fargate (infrastructure: aws/gridpulse-stack.yaml).
+#
+# - Automatically after CI succeeds on main: builds the image around the model that
+#   passed the quality gate, pushes it to ECR (tag = commit SHA), deploys it, and
+#   smoke-tests the live endpoint. The "production" environment can require a
+#   reviewer's approval before the job starts (repository Settings > Environments).
+# - Manually (Actions > Deploy > Run workflow):
+#     action=deploy, image_tag empty  -> build and deploy the current main
+#     action=deploy, image_tag=<sha>  -> roll back to an image already in ECR
+#     action=stop                     -> scale to 0 tasks (no running cost)
+#
+# Does nothing until the repository variables AWS_REGION and AWS_DEPLOY_ROLE_ARN exist.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: deploy or stop
+        type: choice
+        options: [deploy, stop]
+        default: deploy
+      image_tag:
+        description: Existing image tag (7-character commit SHA) to roll back to; leave empty to build main
+        required: false
+        default: ""
+
+permissions:
+  id-token: write      # for the OIDC sign-in to AWS
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: gridpulse-api
+  ECS_CLUSTER: gridpulse
+  ECS_SERVICE: gridpulse-api
+  TASK_FAMILY: gridpulse-api
+  API_KEY_PARAMETER: /gridpulse/api-key
+
+jobs:
+  deploy:
+    if: >-
+      vars.AWS_DEPLOY_ROLE_ARN != '' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # after CI, deploy exactly the commit CI tested
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Sign in to AWS (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Stop the service (scale to 0)
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'stop'
+        run: |
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --desired-count 0 >/dev/null
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+          echo "### Service stopped (0 tasks)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Choose the image tag
+        if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
+        id: tag
+        env:
+          ROLLBACK_TAG: ${{ inputs.image_tag }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          if [ -n "$ROLLBACK_TAG" ]; then
+            echo "tag=$ROLLBACK_TAG" >> "$GITHUB_OUTPUT"; echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${HEAD_SHA::7}" >> "$GITHUB_OUTPUT"; echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to ECR
+        if: steps.tag.outputs.tag != ''
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Is this image already in ECR?
+        if: steps.tag.outputs.tag != ''
+        id: exists
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Rollback target must exist
+        if: steps.tag.outputs.build == 'false' && steps.exists.outputs.found != 'true'
+        run: |
+          echo "Image tag ${{ steps.tag.outputs.tag }} is not in ECR; nothing to roll back to." >&2
+          exit 1
+
+      - uses: actions/setup-python@v5
+        if: steps.tag.outputs.build == 'true' && steps.exists.outputs.found != 'true'
+        with:
+          python-version-file: .python-version
+
+      - name: Pull the approved model (not the datasets)
+        if: steps.tag.outputs.build == 'true' && steps.exists.outputs.found != 'true'
+        env:
+          DAGSHUB_USER: ${{ secrets.DAGSHUB_USER }}
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          pip install dvc==3.67.1
+          dvc remote modify origin --local auth basic
+          dvc remote modify origin --local user "$DAGSHUB_USER"
+          dvc remote modify origin --local password "$DAGSHUB_TOKEN"
+          dvc pull models/model.joblib reports/train_metrics.json
+
+      - name: Build and push the image
+        if: steps.tag.outputs.build == 'true' && steps.exists.outputs.found != 'true'
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/gridpulse-api:${{ steps.tag.outputs.tag }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          docker build -f docker/Dockerfile.api --build-arg GIT_COMMIT="$TAG" -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Register a task definition revision with this image
+        if: steps.tag.outputs.tag != ''
+        id: taskdef
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/gridpulse-api:${{ steps.tag.outputs.tag }}
+        run: |
+          aws ecs describe-task-definition --task-definition "$TASK_FAMILY" --query taskDefinition > current.json
+          jq --arg img "$IMAGE" '
+            .containerDefinitions[0].image = $img
+            | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities,
+                  .registeredAt, .registeredBy, .deregisteredAt)' current.json > new.json
+          arn=$(aws ecs register-task-definition --cli-input-json file://new.json --query taskDefinition.taskDefinitionArn --output text)
+          echo "arn=$arn" >> "$GITHUB_OUTPUT"
+          echo "Registered $arn"
+
+      - name: Deploy and wait until the service is stable
+        if: steps.tag.outputs.tag != ''
+        env:
+          ARN: ${{ steps.taskdef.outputs.arn }}
+        run: |
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" \
+            --task-definition "$ARN" --desired-count 1 >/dev/null
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+          running=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].deployments[?status==`PRIMARY`].taskDefinition' --output text)
+          echo "Primary deployment: $running"
+          if [ "$running" != "$ARN" ]; then
+            echo "The deployment circuit breaker rolled back to $running" >&2
+            exit 1
+          fi
+
+      - name: Find the public endpoint
+        if: steps.tag.outputs.tag != ''
+        id: endpoint
+        run: |
+          task=$(aws ecs list-tasks --cluster "$ECS_CLUSTER" --service-name "$ECS_SERVICE" \
+            --desired-status RUNNING --query 'taskArns[0]' --output text)
+          eni=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$task" \
+            --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value" --output text)
+          ip=$(aws ec2 describe-network-interfaces --network-interface-ids "$eni" \
+            --query 'NetworkInterfaces[0].Association.PublicIp' --output text)
+          echo "url=http://$ip:8000" >> "$GITHUB_OUTPUT"
+          echo "Endpoint: http://$ip:8000"
+
+      - name: Smoke-test the live endpoint
+        if: steps.tag.outputs.tag != ''
+        env:
+          URL: ${{ steps.endpoint.outputs.url }}
+        run: |
+          API_KEY=$(aws ssm get-parameter --name "$API_KEY_PARAMETER" --with-decryption \
+            --query Parameter.Value --output text)
+          echo "::add-mask::$API_KEY"
+          API_KEY="$API_KEY" docker/smoke_test.sh "$URL"
+
+      - name: Summary
+        if: steps.tag.outputs.tag != ''
+        env:
+          URL: ${{ steps.endpoint.outputs.url }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          ARN: ${{ steps.taskdef.outputs.arn }}
+        run: |
+          {
+            echo "### Deployed gridpulse-api:$TAG"
+            echo "- Endpoint: $URL (send the API key as \`X-API-Key\`)"
+            echo "- Task definition: \`$ARN\`"
+            echo "- Roll back: Actions > Deploy > Run workflow, image_tag = an earlier tag"
+          } >> "$GITHUB_STEP_SUMMARY"
