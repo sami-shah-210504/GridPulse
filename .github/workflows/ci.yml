@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-test:
+    name: lint-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Lint (ruff)
+        run: ruff check src feature_store tests
+      - name: Unit, data, model, API and integration tests
+        run: python -m pytest tests -q
+      - name: Dependency vulnerability scan (pip-audit)
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
+        continue-on-error: true   # report only for now; make blocking once findings are triaged
+
+  model-gate:
+    name: model-gate
+    needs: lint-and-test
+    # Needs DagsHub secrets, which forks do not receive.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DAGSHUB_USER: ${{ secrets.DAGSHUB_USER }}
+      DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Pull versioned data and model from DagsHub
+        run: |
+          dvc remote modify origin --local auth basic
+          dvc remote modify origin --local user "$DAGSHUB_USER"
+          dvc remote modify origin --local password "$DAGSHUB_TOKEN"
+          dvc pull
+      - name: Register features and fill the online store (Feast)
+        run: |
+          cd feature_store/feature_repo && feast apply
+          cd ../.. && python -m feature_store.materialize
+      - name: Pipeline is in sync with dvc.lock
+        run: dvc status
+      - name: Quality gate (regression tests on the saved model; fails the build if the model is worse than the gate)
+        run: python -m pytest tests -q
+
+  docker-build:
+    name: docker-build
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the API image (skipped until docker/Dockerfile.api exists)
+        if: ${{ hashFiles('docker/Dockerfile.api') != '' }}
+        run: docker build -f docker/Dockerfile.api -t gridpulse-api:ci .
