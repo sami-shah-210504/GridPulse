@@ -11,6 +11,14 @@ Parameters:
     Type: String
     Default: sami-shah-210504/GridPulse
     Description: owner/name of the GitHub repository allowed to deploy (main branch only)
+  GitHubOwnerId:
+    Type: String
+    Default: "146562101"
+    Description: Numeric id of the repository owner (https://api.github.com/repos/OWNER/REPO, owner.id)
+  GitHubRepoId:
+    Type: String
+    Default: "1448201931"
+    Description: Numeric id of the repository (same API response, id)
   CreateGitHubOidcProvider:
     Type: String
     AllowedValues: ["true", "false"]
@@ -277,8 +285,19 @@ Resources:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
               StringLike:
-                # only workflows running for the main branch or the production environment
+                # Only workflows running for the main branch or the production environment.
+                # GitHub now sends the subject with the owner and repository ids
+                # (repo:OWNER@OWNER_ID/REPO@REPO_ID:...), which a renamed or re-created
+                # repository cannot imitate; the name-only form is kept as a fallback.
                 token.actions.githubusercontent.com:sub:
+                  - !Sub
+                    - repo:${Owner}@${GitHubOwnerId}/${Name}@${GitHubRepoId}:ref:refs/heads/main
+                    - Owner: !Select [0, !Split ["/", !Ref GitHubRepo]]
+                      Name: !Select [1, !Split ["/", !Ref GitHubRepo]]
+                  - !Sub
+                    - repo:${Owner}@${GitHubOwnerId}/${Name}@${GitHubRepoId}:environment:production
+                    - Owner: !Select [0, !Split ["/", !Ref GitHubRepo]]
+                      Name: !Select [1, !Split ["/", !Ref GitHubRepo]]
                   - !Sub repo:${GitHubRepo}:ref:refs/heads/main
                   - !Sub repo:${GitHubRepo}:environment:production
       Policies:
