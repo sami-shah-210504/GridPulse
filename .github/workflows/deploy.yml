@@ -184,6 +184,17 @@ jobs:
           fi
           echo "Container logs: CloudWatch > Log groups > /ecs/gridpulse-api (newest stream)"
 
+      - name: Stop the service after a failed deployment
+        # The circuit breaker rolls back to the previous revision. Before the first
+        # successful deployment that is the stack's placeholder revision, whose image
+        # does not exist, so ECS would retry it forever. Scale to 0 instead; the next
+        # deploy (or a rollback with image_tag) sets it back to 1.
+        if: failure() && steps.taskdef.outputs.arn != ''
+        run: |
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --desired-count 0 >/dev/null
+          echo "### Deployment failed: service scaled to 0 tasks" >> "$GITHUB_STEP_SUMMARY"
+          echo "See the step 'Why did the deployment fail?' for the reason." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Find the public endpoint
         if: steps.tag.outputs.tag != ''
         id: endpoint
