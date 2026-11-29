@@ -70,7 +70,13 @@ jobs:
           cd feature_store/feature_repo && feast apply
           cd ../.. && python -m feature_store.materialize
       - name: Pipeline is in sync with dvc.lock
-        run: dvc status
+        # plain `dvc status` exits 0 even when stages are out of date; -q makes it exit 1
+        run: |
+          if ! dvc status -q; then
+            dvc status
+            echo "dvc.lock is out of date: run dvc repro and commit dvc.lock"
+            exit 1
+          fi
       - name: Quality gate (regression tests on the saved model; fails the build if the model is worse than the gate)
         run: python -m pytest tests -q
 
