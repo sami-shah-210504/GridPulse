@@ -4,7 +4,20 @@ The drift DECISION is computed here (PSI + KS test per feature) so it does not
 depend on Evidently's output format. Evidently is used to produce the HTML
 report as human-readable evidence, and is optional at run time.
 
-Exit code: 0 = no drift, 1 = drift detected (Airflow can branch on it).
+By default the reference is the first 70% of the feature table (the training
+split) and the current data is the last 15% (the test period), so the check
+compares genuinely later data with what the model was trained on.
+
+Exit codes:
+    0   no drift
+    99  drift detected. Airflow's BashOperator marks exit code 99 as "skipped",
+        not "failed", so drift is never retried as an error. A DAG can also read
+        reports/drift_report.json and branch on "drift_detected".
+    1   error (bad arguments, missing columns, too few rows, unreadable file)
+
+PSI decides; the KS statistic and p-value are reported for information only.
+With thousands of rows the KS test gives p close to 0 for trivially small
+shifts, so a fixed PSI threshold is the more stable decision rule.
 """
 from __future__ import annotations
 
@@ -29,6 +42,7 @@ MONITORED = [
 PSI_THRESHOLD = 0.2          # common rule: >= 0.2 is a significant shift
 DRIFT_SHARE_THRESHOLD = 0.3  # dataset drift if >= 30% of monitored features drift
 MIN_CURRENT_ROWS = 100
+EXIT_NO_DRIFT, EXIT_DRIFT, EXIT_ERROR = 0, 99, 1
 
 
 def psi(reference, current, bins: int = 10) -> float:
@@ -70,6 +84,7 @@ def detect_drift(reference: pd.DataFrame, current: pd.DataFrame,
         "drifted_features": [f for f, v in per_feature.items() if v["drifted"]],
         "n_reference": int(len(reference)), "n_current": int(len(current)),
         "thresholds": {"psi": psi_threshold, "share": share_threshold},
+        "decision_rule": "psi",
         "features": per_feature,
     }
 
@@ -103,34 +118,78 @@ def simulate_shift(df: pd.DataFrame, temperature_delta: float = 0.0,
     return out
 
 
+def _period(df: pd.DataFrame) -> dict | None:
+    if "timestamp" not in df or df.empty:
+        return None
+    return {"start": str(df["timestamp"].min()), "end": str(df["timestamp"].max())}
+
+
+def split_reference_current(df: pd.DataFrame, reference_fraction: float,
+                            current_fraction: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Reference = leading share of rows; current = trailing share (later in time)."""
+    if not 0 < reference_fraction < 1 or not 0 < current_fraction < 1:
+        raise ValueError("fractions must be between 0 and 1")
+    if reference_fraction + current_fraction > 1:
+        raise ValueError("reference and current periods must not overlap")
+    if "timestamp" in df:
+        df = df.sort_values("timestamp")
+    n = len(df)
+    return df.iloc[: int(n * reference_fraction)], df.iloc[n - int(n * current_fraction):]
+
+
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--features-path", default="data/processed/energy_features.parquet")
     ap.add_argument("--reference-fraction", type=float, default=0.70,
                     help="leading share of rows used as reference (the training split)")
-    ap.add_argument("--current", help="parquet with recent data; default: random 15%% sample of the reference")
-    ap.add_argument("--shift-temperature", type=float, default=0.0)
-    ap.add_argument("--demand-factor", type=float, default=1.0)
+    ap.add_argument("--current-fraction", type=float, default=0.15,
+                    help="trailing share of rows used as current data (the test period)")
+    ap.add_argument("--current", help="parquet with recent data instead of the trailing share")
+    ap.add_argument("--shift-temperature", type=float, default=0.0,
+                    help="simulated drift: degrees added to temperature in the current data")
+    ap.add_argument("--demand-factor", type=float, default=1.0,
+                    help="simulated drift: factor applied to the demand features")
     ap.add_argument("--out-dir", default="reports")
+    ap.add_argument("--no-html", action="store_true", help="skip the Evidently HTML report")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 
-    df = pd.read_parquet(args.features_path)
-    reference = df.iloc[: int(len(df) * args.reference_fraction)]
-    current = pd.read_parquet(args.current) if args.current else reference.sample(frac=0.15, random_state=42)
-    current = simulate_shift(current, args.shift_temperature, args.demand_factor)
+    try:
+        df = pd.read_parquet(args.features_path)
+        reference, current = split_reference_current(
+            df, args.reference_fraction, args.current_fraction)
+        if args.current:
+            current = pd.read_parquet(args.current)
+        simulated = args.shift_temperature != 0 or args.demand_factor != 1
+        current = simulate_shift(current, args.shift_temperature, args.demand_factor)
+        result = detect_drift(reference, current)
+    except (OSError, ValueError) as exc:
+        log.error("drift check failed: %s", exc)
+        return EXIT_ERROR
 
-    result = detect_drift(reference, current)
+    result["reference_period"] = _period(reference)
+    result["current_period"] = _period(current)
+    result["current_source"] = args.current or f"last {args.current_fraction:.0%} of {args.features_path}"
+    result["simulated_shift"] = ({"temperature_delta": args.shift_temperature,
+                                  "demand_factor": args.demand_factor} if simulated else None)
+
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "drift_report.json").write_text(json.dumps(result, indent=2))
-    write_evidently_report(reference, current, MONITORED, out / "drift_report.html")
+    if not args.no_html:
+        write_evidently_report(reference, current, MONITORED, out / "drift_report.html")
 
+    unknown = {"start": "?", "end": "?"}
+    rp, cp = result["reference_period"] or unknown, result["current_period"] or unknown
+    log.info("reference %s -> %s (%d rows)", rp["start"], rp["end"], result["n_reference"])
+    log.info("current   %s -> %s (%d rows)%s", cp["start"], cp["end"], result["n_current"],
+             " [simulated shift]" if simulated else "")
     for f, v in result["features"].items():
         log.info("%-22s psi=%.3f ks=%.3f drifted=%s", f, v["psi"], v["ks_statistic"], v["drifted"])
     log.info("share drifted %.2f (threshold %.2f) -> drift_detected=%s",
              result["share_drifted"], DRIFT_SHARE_THRESHOLD, result["drift_detected"])
-    return 1 if result["drift_detected"] else 0
+    return EXIT_DRIFT if result["drift_detected"] else EXIT_NO_DRIFT
 
 
 if __name__ == "__main__":

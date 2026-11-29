@@ -1,11 +1,22 @@
 """Drift detector tests on synthetic data (no data files needed)."""
+import json
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.monitoring.monitor import MONITORED, detect_drift, psi, simulate_shift
+from src.monitoring.monitor import (
+    EXIT_DRIFT,
+    EXIT_ERROR,
+    EXIT_NO_DRIFT,
+    MONITORED,
+    detect_drift,
+    main,
+    psi,
+    simulate_shift,
+    split_reference_current,
+)
 
 
 def make_df(n=3000, seed=0):
@@ -68,3 +79,62 @@ def test_monitored_features_exist_in_real_feature_table():
     if not path.exists():
         pytest.skip("needs data/processed/energy_features.parquet (run dvc pull)")
     assert set(MONITORED) <= set(pd.read_parquet(path).columns)
+
+
+# --- command line: default periods, exit codes, report contents -------------------
+
+def make_table(n=3000, seed=0, late_temperature_shift=0.0):
+    df = make_df(n, seed)
+    df.insert(0, "timestamp", pd.date_range("2023-01-01", periods=n, freq="h"))
+    df.loc[df.index >= int(n * 0.85), "temperature_c"] += late_temperature_shift
+    df.loc[df.index >= int(n * 0.85), ["demand_lag_1", "demand_roll_mean_24"]] *= (
+        1.2 if late_temperature_shift else 1.0)
+    return df
+
+
+def test_default_current_is_the_latest_period():
+    ref, cur = split_reference_current(make_table(), 0.70, 0.15)
+    assert len(ref) == 2100 and len(cur) == 450
+    assert ref["timestamp"].max() < cur["timestamp"].min()
+    assert cur["timestamp"].max() == make_table()["timestamp"].max()
+
+
+@pytest.mark.parametrize("ref_frac, cur_frac", [(0.9, 0.2), (0.0, 0.15), (0.7, 1.0)])
+def test_bad_fractions_are_rejected(ref_frac, cur_frac):
+    with pytest.raises(ValueError):
+        split_reference_current(make_table(), ref_frac, cur_frac)
+
+
+def run_main(tmp_path, table, *extra):
+    pytest.importorskip("pyarrow")
+    path = tmp_path / "features.parquet"
+    table.to_parquet(path, index=False)
+    out = tmp_path / "out"
+    code = main(["--features-path", str(path), "--out-dir", str(out), "--no-html", *extra])
+    report = json.loads((out / "drift_report.json").read_text()) if (out / "drift_report.json").exists() else None
+    return code, report
+
+
+def test_main_exit_0_without_drift(tmp_path):
+    code, report = run_main(tmp_path, make_table())
+    assert code == EXIT_NO_DRIFT == 0 and report["drift_detected"] is False
+    assert report["current_period"]["end"].startswith("2023-05-05")  # last row of the table
+    assert report["simulated_shift"] is None and report["decision_rule"] == "psi"
+
+
+def test_main_exit_99_on_real_shift_in_the_latest_period(tmp_path):
+    code, report = run_main(tmp_path, make_table(late_temperature_shift=8.0))
+    assert code == EXIT_DRIFT == 99 and report["drift_detected"] is True
+
+
+def test_main_exit_99_on_simulated_shift(tmp_path):
+    code, report = run_main(tmp_path, make_table(), "--shift-temperature", "8", "--demand-factor", "1.2")
+    assert code == 99 and report["simulated_shift"] == {"temperature_delta": 8.0, "demand_factor": 1.2}
+
+
+def test_main_exit_1_on_errors(tmp_path):
+    code, report = run_main(tmp_path, make_table().drop(columns=["humidity_pct"]))
+    assert code == EXIT_ERROR == 1 and report is None
+    code, _ = run_main(tmp_path, make_table(), "--current-fraction", "0.5")  # overlaps the reference
+    assert code == 1
+    assert main(["--features-path", str(tmp_path / "missing.parquet"), "--no-html"]) == 1

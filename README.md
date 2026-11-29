@@ -154,3 +154,12 @@ Errors are JSON: 400 malformed body, 415 not JSON, 422 failed validation (the `d
 | `MODEL_VERSION` | Version reported by the API (set by the deploy workflow) |
 | `GIT_COMMIT` | Commit reported by `/model-info` |
 | `MAX_BODY_BYTES` | Request size limit (default 1,000,000) |
+
+## Drift monitoring
+
+```bash
+python -m src.monitoring.monitor                                         # training period vs the latest 15% of the data
+python -m src.monitoring.monitor --shift-temperature 8 --demand-factor 1.2  # controlled drift scenario
+```
+
+Writes `reports/drift_report.json` (decision, per-feature PSI and KS, periods compared) and `reports/drift_report.html` (Evidently). Exit codes: `0` no drift, `99` drift detected, `1` error. Exit code 99 is what Airflow's `BashOperator` treats as "skipped", so drift is never retried as a failure.
