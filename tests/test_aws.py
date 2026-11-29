@@ -79,13 +79,39 @@ def test_registry_scans_and_keeps_tags_immutable():
     assert RES["LogGroup"]["Properties"]["RetentionInDays"] <= 30
 
 
-def test_deploy_role_trusts_only_this_repo_main_or_production():
+def _subjects():
     trust = RES["DeployRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]["Condition"]
     assert trust["StringEquals"]["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
-    subjects = [s["Sub"] for s in trust["StringLike"]["token.actions.githubusercontent.com:sub"]]
-    assert subjects == ["repo:${GitHubRepo}:ref:refs/heads/main",
-                        "repo:${GitHubRepo}:environment:production"]
-    assert "*" not in "".join(subjects)
+    out = []
+    for s in trust["StringLike"]["token.actions.githubusercontent.com:sub"]:
+        out.append(s["Sub"] if isinstance(s["Sub"], str) else s["Sub"][0])
+    return out
+
+
+def test_deploy_role_trusts_only_this_repo_main_or_production():
+    assert _subjects() == [
+        "repo:${Owner}@${GitHubOwnerId}/${Name}@${GitHubRepoId}:ref:refs/heads/main",
+        "repo:${Owner}@${GitHubOwnerId}/${Name}@${GitHubRepoId}:environment:production",
+        "repo:${GitHubRepo}:ref:refs/heads/main",
+        "repo:${GitHubRepo}:environment:production",
+    ]
+    assert "*" not in "".join(_subjects())
+
+
+def render_subject(template, params):
+    """Fill a trust subject the way CloudFormation would, for the default parameters."""
+    owner, name = params["GitHubRepo"].split("/")
+    values = {**params, "Owner": owner, "Name": name}
+    for key, value in values.items():
+        template = template.replace("${" + key + "}", str(value))
+    return template
+
+
+def test_trust_matches_the_subject_github_actually_sent():
+    # copied from the CloudTrail record of the first, refused deployment (29 Nov 2026)
+    sent = "repo:sami-shah-210504@146562101/GridPulse@1448201931:environment:production"
+    params = {k: v["Default"] for k, v in STACK["Parameters"].items()}
+    assert sent in [render_subject(s, params) for s in _subjects()]
 
 
 def test_deploy_role_is_least_privilege():
