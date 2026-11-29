@@ -105,7 +105,7 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [x] Feast feature store
 - [x] Training, tuning and MLflow tracking
 - [ ] Automated tests
-- [ ] Flask API and BentoML serving
+- [ ] Flask API and BentoML serving (Flask API in review; BentoML pending)
 - [ ] Docker and Docker Compose
 - [ ] GitHub Actions CI/CD
 - [ ] Airflow and Kubeflow pipelines
@@ -122,3 +122,35 @@ dvc pull        # download the dataset matching this commit
 dvc repro       # re-run the pipeline stages
 ```
 See `docs/dvc_workflow.md` for versioning and merge-conflict handling.
+
+## Prediction API (Flask)
+
+The API loads `models/model.joblib` (from `dvc pull`) and its feature list from `reports/train_metrics.json`.
+
+```bash
+python -m src.serving.app                                   # dev server on 127.0.0.1:8000
+gunicorn -w 2 -b 0.0.0.0:8000 "src.serving.app:create_app()" # production server
+python -m src.serving.model_loader --alias candidate          # optional: fetch an approved version from the MLflow registry
+```
+
+| Endpoint | Returns |
+|---|---|
+| `GET /health` | 200 with the model version, or 503 if no model is loaded (use as the readiness probe) |
+| `GET /model-info` | Model version, algorithm, file SHA-256, feature list, test metrics |
+| `POST /predict` | Forecasts in MWh |
+
+`/predict` accepts either ready-made feature rows (`{"instances": [{...28 features...}]}`, up to 500) or the last 168 hours of demand and weather plus the weather for the next hour (`{"history": [...], "next": {...}}`). With `history`, the API builds the features with the same `build_features()` used in training. Timestamps are UTC.
+
+```bash
+curl -s localhost:8000/health
+curl -s -X POST localhost:8000/predict -H 'Content-Type: application/json' -d @request.json
+```
+
+Errors are JSON: 400 malformed body, 415 not JSON, 422 failed validation (the `details` name each bad field), 413 too large, 503 no model. Request bodies and predictions are never logged.
+
+| Variable | Purpose |
+|---|---|
+| `MODEL_PATH`, `METRICS_PATH`, `MODEL_META_PATH` | Override the artifact locations |
+| `MODEL_VERSION` | Version reported by the API (set by the deploy workflow) |
+| `GIT_COMMIT` | Commit reported by `/model-info` |
+| `MAX_BODY_BYTES` | Request size limit (default 1,000,000) |
