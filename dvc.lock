@@ -119,8 +119,8 @@ stages:
       size: 2974
     - path: src/models/train.py
       hash: md5
-      md5: 46c598703a5ad785d72aa62bcac734e4
-      size: 6139
+      md5: df9a0ae0fc7aa5bd4b6926182d177412
+      size: 6644
     - path: src/utils/config.py
       hash: md5
       md5: 4ebe94bdeef9168a3c79a099fa352b8f
@@ -132,5 +132,5 @@ stages:
       size: 656173
     - path: reports/train_metrics.json
       hash: md5
-      md5: ff27e8da712587645e9da3c77f428cc9
-      size: 1990
+      md5: 627212dbea8aea0b25f445c9dfaac263
+      size: 1992

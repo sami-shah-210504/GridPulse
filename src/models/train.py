@@ -90,6 +90,12 @@ def main() -> int:
         test_metrics = compute_metrics(y_test, fitted[selected].predict(X_test))
         log.info("Test (selected model only): r2=%.4f rmse=%.1f mae=%.1f mape=%.2f",
                  *(test_metrics[k] for k in SCORES))
+        # the gate must also hold on data the model was never selected on
+        test_base = max(score_baseline(test_df, f"demand_lag_{k}")["r2"] for k in (168, 24, 1))
+        passed = passes_gate(test_metrics, min_r2) and test_metrics["r2"] > test_base
+        log.info("Gate on the test set (R2 >= %g and beats best baseline %.4f): %s",
+                 min_r2, test_base, "PASS" if passed else "FAIL")
+    if passed:
         (ROOT / "models").mkdir(exist_ok=True)
         (ROOT / "reports").mkdir(exist_ok=True)
         model_path = ROOT / "models" / "model.joblib"
@@ -115,7 +121,7 @@ def main() -> int:
             metrics = {f"val_{s}": results[name][s] for s in SCORES}
             metrics["train_secs"], metrics["size_mb"] = (
                 results[name]["train_secs"], results[name]["size_mb"])
-            if is_sel:
+            if name == selected and test_metrics is not None:  # keep test evidence even on a failed gate
                 metrics.update({f"test_{s}": test_metrics[s] for s in SCORES})
             run_id, source = tracking.log_run(
                 name,
