@@ -24,6 +24,8 @@ MODEL_NAMES = list(DEFAULTS)
 
 
 def make_model(name, params=None):
+    if name not in DEFAULTS:
+        raise ValueError(f"unknown model: {name}")
     p = {**DEFAULTS[name], **(params or {})}
     if name == "xgboost":
         return XGBRegressor(random_state=SEED, n_jobs=-1, **p)
