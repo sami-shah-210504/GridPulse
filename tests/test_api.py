@@ -52,6 +52,7 @@ def artifacts(tmp_path_factory):
 def client(artifacts, monkeypatch):
     d, _ = artifacts
     monkeypatch.delenv("MODEL_VERSION", raising=False)
+    monkeypatch.delenv("API_KEY", raising=False)
     loaded = model_loader.load(d / "model.joblib", d / "train_metrics.json", d / "absent.json")
     return create_app(model=loaded, config=CFG).test_client()
 
@@ -324,3 +325,50 @@ def test_real_model_serves_a_valid_prediction():
     assert r.status_code == 200
     pred = r.get_json()["predictions"][0]["demand_mwh"]
     assert 1 <= pred <= 100_000
+
+
+# --- access control (API_KEY) ----------------------------------------------------
+
+@pytest.fixture()
+def keyed_client(artifacts, monkeypatch):
+    d, _ = artifacts
+    monkeypatch.setenv("API_KEY", "old-key, new-key")  # two keys: rotation without downtime
+    loaded = model_loader.load(d / "model.joblib", d / "train_metrics.json", d / "absent.json")
+    return create_app(model=loaded, config=CFG).test_client()
+
+
+@pytest.mark.parametrize("path, method", [("/predict", "post"), ("/model-info", "get")])
+def test_protected_routes_refuse_a_missing_or_wrong_key(keyed_client, path, method):
+    call = getattr(keyed_client, method)
+    kwargs = {"json": {"instances": [row()]}} if method == "post" else {}
+    for headers in ({}, {"X-API-Key": "wrong"}, {"X-API-Key": ""}, {"X-API-Key": "old-key "}):
+        r = call(path, headers=headers, **kwargs)
+        assert r.status_code == 401 and r.get_json()["error"] == "unauthorized", headers
+
+
+@pytest.mark.parametrize("key", ["old-key", "new-key"])
+def test_any_configured_key_is_accepted(keyed_client, key):
+    r = keyed_client.post("/predict", json={"instances": [row()]}, headers={"X-API-Key": key})
+    assert r.status_code == 200
+    assert keyed_client.get("/model-info", headers={"X-API-Key": key}).status_code == 200
+
+
+def test_health_stays_open_with_a_key_configured(keyed_client):
+    assert keyed_client.get("/health").status_code == 200
+
+
+def test_api_key_is_never_logged(keyed_client, caplog):
+    with caplog.at_level(logging.INFO, logger="gridpulse.api"):
+        keyed_client.post("/predict", json={"instances": [row()]}, headers={"X-API-Key": "new-key"})
+        keyed_client.post("/predict", json={"instances": [row()]}, headers={"X-API-Key": "guess-123"})
+    assert "status=200" in caplog.text and "status=401" in caplog.text
+    assert "new-key" not in caplog.text and "guess-123" not in caplog.text
+
+
+def test_open_mode_warns_at_start_up(artifacts, monkeypatch, caplog):
+    d, _ = artifacts
+    monkeypatch.delenv("API_KEY", raising=False)
+    loaded = model_loader.load(d / "model.joblib", d / "train_metrics.json", d / "absent.json")
+    with caplog.at_level(logging.WARNING, logger="gridpulse.api"):
+        create_app(model=loaded, config=CFG)
+    assert "API_KEY is not set" in caplog.text
