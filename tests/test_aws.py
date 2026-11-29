@@ -161,3 +161,10 @@ def test_workflow_names_match_the_stack(name):
                 "TASK_FAMILY": RES["TaskDefinition"]["Properties"]["Family"]}
     assert DEPLOY["env"][name] == expected[name]
     assert DEPLOY["env"]["API_KEY_PARAMETER"] == STACK["Parameters"]["ApiKeyParameterName"]["Default"]
+
+
+def test_failed_deployment_prints_the_reason():
+    steps = {st.get("name", ""): st for st in DEPLOY["jobs"]["deploy"]["steps"]}
+    diag = steps["Why did the deployment fail? (service events and stopped tasks)"]
+    assert diag["if"].startswith("failure()")
+    assert "stoppedReason" in diag["run"] and "events" in diag["run"]
