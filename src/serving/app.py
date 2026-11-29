@@ -1,0 +1,148 @@
+"""Flask REST API for hourly demand forecasts.
+
+    GET  /health      200 when a model is loaded, 503 otherwise (readiness probe)
+    GET  /model-info  model version, algorithm, file hash, features, test metrics
+    POST /predict     forecasts; see src/serving/inputs.py for the two request shapes
+
+Development:  python -m src.serving.app            (Flask dev server, port 8000)
+Production:   gunicorn -w 2 -b 0.0.0.0:8000 "src.serving.app:create_app()"
+
+Logging: one line per request with method, path, status, latency, number of rows
+and model version. Request bodies and prediction values are never logged.
+"""
+from __future__ import annotations
+
+import os
+import time
+import uuid
+
+import numpy as np
+from flask import Flask, g, jsonify, request
+from werkzeug.exceptions import HTTPException
+
+from src.serving import inputs, model_loader
+from src.utils.config import load_config
+from src.utils.logger import get_logger
+
+logger = get_logger("gridpulse.api")
+MAX_BODY_BYTES = 1_000_000
+
+
+def _error(status: int, code: str, message: str, details=None):
+    body = {"error": code, "message": message}
+    if details:
+        body["details"] = details
+    return jsonify(body), status
+
+
+def create_app(model: model_loader.LoadedModel | None = None, config: dict | None = None,
+               load_model: bool = True) -> Flask:
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_BODY_BYTES", MAX_BODY_BYTES))
+    app.json.sort_keys = False
+    state = {"model": model, "load_error": None}
+    cfg = config or load_config()
+
+    if state["model"] is None and load_model:
+        try:
+            state["model"] = model_loader.load()
+        except model_loader.ModelNotAvailable as exc:
+            # keep the process up so the error is visible; /health reports 503
+            state["load_error"] = str(exc)
+            logger.error("Model not loaded: %s", exc)
+
+    app.extensions["gridpulse"] = state
+
+    @app.before_request
+    def _start():
+        g.start = time.perf_counter()
+        g.request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+        g.n_rows = 0
+
+    @app.after_request
+    def _log(response):
+        latency_ms = (time.perf_counter() - g.start) * 1000
+        m = state["model"]
+        response.headers["X-Request-ID"] = g.request_id
+        if m is not None:
+            response.headers["X-Model-Version"] = m.version
+        logger.info("request_id=%s method=%s path=%s status=%d latency_ms=%.1f rows=%d model=%s",
+                    g.request_id, request.method, request.path, response.status_code,
+                    latency_ms, g.n_rows, m.version if m else "none")
+        return response
+
+    @app.errorhandler(HTTPException)
+    def _http_error(exc: HTTPException):
+        code = (exc.name or "error").lower().replace(" ", "_")
+        return _error(exc.code or 500, code, exc.description or exc.name)
+
+    @app.errorhandler(Exception)
+    def _unexpected(exc: Exception):
+        logger.exception("Unhandled error (request_id=%s)", getattr(g, "request_id", "-"))
+        return _error(500, "internal_error", "unexpected server error")
+
+    @app.get("/health")
+    def health():
+        m = state["model"]
+        if m is None:
+            return jsonify({"status": "unavailable", "model_loaded": False,
+                            "reason": state["load_error"] or "no model"}), 503
+        return jsonify({"status": "ok", "model_loaded": True, "model_version": m.version})
+
+    @app.get("/model-info")
+    def model_info():
+        m = state["model"]
+        if m is None:
+            return _error(503, "model_unavailable", "no model is loaded")
+        return jsonify(m.info)
+
+    @app.post("/predict")
+    def predict():
+        m = state["model"]
+        if m is None:
+            return _error(503, "model_unavailable", "no model is loaded")
+        if not request.is_json:
+            return _error(415, "unsupported_media_type", "send JSON with Content-Type: application/json")
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return _error(400, "bad_request", "body must be a JSON object")
+
+        has_instances = "instances" in body
+        has_history = "history" in body or "next" in body
+        if has_instances == has_history:
+            return _error(400, "bad_request",
+                          "send either 'instances', or 'history' together with 'next'")
+        unknown = sorted(set(body) - {"instances", "history", "next"})
+        if unknown:
+            return _error(400, "bad_request", f"unknown top-level fields {unknown}")
+
+        try:
+            if has_instances:
+                X = inputs.parse_instances(body["instances"], m.features)
+                timestamps = None
+            else:
+                if "history" not in body or "next" not in body:
+                    return _error(400, "bad_request", "'history' and 'next' must be sent together")
+                X, ts = inputs.parse_history(body["history"], body["next"], cfg, m.features)
+                timestamps = [ts.strftime("%Y-%m-%dT%H:%M:%SZ")]
+        except inputs.RequestError as exc:
+            code = {400: "bad_request", 413: "too_many_rows"}.get(exc.status, "invalid_input")
+            return _error(exc.status, code, exc.message, exc.details)
+
+        g.n_rows = len(X)
+        preds = np.asarray(m.predict(X), dtype=float)
+        if preds.shape != (len(X),) or not np.isfinite(preds).all():
+            logger.error("Model returned invalid output (request_id=%s)", g.request_id)
+            return _error(500, "internal_error", "model returned an invalid prediction")
+
+        out = [{"demand_mwh": round(float(p), 1)} for p in preds]
+        if timestamps:
+            for item, ts in zip(out, timestamps):
+                item["timestamp"] = ts
+        return jsonify({"model_version": m.version, "n": len(out), "predictions": out})
+
+    return app
+
+
+if __name__ == "__main__":
+    create_app().run(host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
