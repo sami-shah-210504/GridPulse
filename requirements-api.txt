@@ -1,0 +1,14 @@
+# Runtime dependencies of the prediction API only (src/serving), used by
+# docker/Dockerfile.api. Same pins as requirements.txt; tests/test_docker.py
+# checks they stay in step. Training, Feast, DVC, MLflow and Evidently are not
+# needed to serve, which keeps the image small.
+pandas==2.2.2
+numpy==2.5.5
+pyyaml==6.0.1
+python-dotenv==1.0.1
+scikit-learn==1.5.1
+xgboost==2.1.0
+lightgbm==4.5.0
+joblib==1.6.0
+flask==3.1.3
+gunicorn==23.0.0

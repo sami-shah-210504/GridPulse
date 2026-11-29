@@ -1,0 +1,12 @@
+# Allow-list: the build context holds only what the API image needs.
+# Everything else (data, .env, .dvc cache, virtualenvs, tests) never reaches Docker.
+*
+!requirements-api.txt
+!configs/pipeline_config.yaml
+!src/
+!models/model.joblib
+!models/model_meta.json
+!reports/train_metrics.json
+!docker/gunicorn.conf.py
+**/__pycache__
+**/*.pyc

@@ -82,11 +82,36 @@ jobs:
 
   docker-build:
     name: docker-build
-    needs: lint-and-test
+    # Build only an image whose model has just passed the quality gate
+    needs: model-gate
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      DAGSHUB_USER: ${{ secrets.DAGSHUB_USER }}
+      DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build the API image (skipped until docker/Dockerfile.api exists)
-        if: ${{ hashFiles('docker/Dockerfile.api') != '' }}
-        run: docker build -f docker/Dockerfile.api -t gridpulse-api:ci .
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Pull the approved model (not the datasets)
+        run: |
+          pip install dvc==3.67.1
+          dvc remote modify origin --local auth basic
+          dvc remote modify origin --local user "$DAGSHUB_USER"
+          dvc remote modify origin --local password "$DAGSHUB_TOKEN"
+          dvc pull models/model.joblib reports/train_metrics.json
+      - name: Build the API image
+        run: |
+          docker build -f docker/Dockerfile.api \
+            --build-arg GIT_COMMIT="${GITHUB_SHA::7}" \
+            -t gridpulse-api:ci .
+          docker image ls gridpulse-api:ci
+      - name: Run the container and smoke-test it
+        run: |
+          docker run -d --name api -p 8000:8000 --read-only --tmpfs /tmp gridpulse-api:ci
+          docker/smoke_test.sh http://localhost:8000
+      - name: Container logs
+        if: always()
+        run: docker logs api || true

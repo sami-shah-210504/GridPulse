@@ -1,0 +1,11 @@
+{"instances": [{
+  "temperature_c": 12.3, "humidity_pct": 73, "wind_speed_kmh": 40.2, "cloud_cover_pct": 100,
+  "solar_radiation_wm2": 73.0, "hour": 16, "day_of_week": 5, "month": 1, "is_weekend": 1,
+  "is_holiday": 0, "hour_sin": -0.866025, "hour_cos": -0.5, "dow_sin": -0.974928,
+  "dow_cos": -0.222521, "month_sin": 0.0, "month_cos": 1.0,
+  "demand_lag_1": 21764.0, "demand_lag_2": 21896.0, "demand_lag_3": 22013.0,
+  "demand_lag_24": 23297.0, "demand_lag_48": 25477.0, "demand_lag_168": 24007.0,
+  "demand_roll_mean_24": 23378.083333, "demand_roll_std_24": 1976.431455,
+  "demand_roll_mean_168": 24032.488095, "demand_roll_std_168": 2450.014056,
+  "heating_degrees": 5.7, "cooling_degrees": 0.0
+}]}

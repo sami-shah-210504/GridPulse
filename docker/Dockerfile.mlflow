@@ -1,0 +1,11 @@
+# Local MLflow tracking server for offline experiments (docker compose --profile tracking).
+# The team's shared tracking server is DagsHub; this one stores runs in a Docker volume.
+FROM python:3.12-slim
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN pip install mlflow==3.18.0
+RUN useradd --system --uid 10002 --create-home mlflow && mkdir /mlflow && chown mlflow /mlflow
+USER mlflow
+EXPOSE 5000
+CMD ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", \
+     "--backend-store-uri", "sqlite:////mlflow/mlflow.db", \
+     "--artifacts-destination", "/mlflow/artifacts"]

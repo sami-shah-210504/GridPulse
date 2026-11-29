@@ -106,7 +106,7 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [x] Training, tuning and MLflow tracking
 - [ ] Automated tests
 - [ ] Flask API and BentoML serving (Flask API in review; BentoML pending)
-- [ ] Docker and Docker Compose
+- [x] Docker and Docker Compose
 - [ ] GitHub Actions CI/CD
 - [ ] Airflow and Kubeflow pipelines
 - [ ] Kubernetes deployment
@@ -163,3 +163,32 @@ python -m src.monitoring.monitor --shift-temperature 8 --demand-factor 1.2  # co
 ```
 
 Writes `reports/drift_report.json` (decision, per-feature PSI and KS, periods compared) and `reports/drift_report.html` (Evidently). Exit codes: `0` no drift, `99` drift detected, `1` error. Exit code 99 is what Airflow's `BashOperator` treats as "skipped", so drift is never retried as a failure.
+
+## Docker
+
+The image holds the API code, its runtime dependencies (`requirements-api.txt`) and the approved model; no data and no secrets (`.dockerignore` is an allow-list). Run `dvc pull` first.
+
+```bash
+docker compose up --build -d                  # production-like: Gunicorn, read-only container, http://localhost:8000
+docker/smoke_test.sh                          # health, model-info, one valid and two invalid predictions
+docker compose logs api
+docker compose down
+
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build   # development: Flask reloader, source mounted
+docker compose --profile tracking up -d       # optional local MLflow server on http://localhost:5000
+```
+
+Without Compose:
+
+```bash
+docker build -f docker/Dockerfile.api --build-arg GIT_COMMIT=$(git rev-parse --short HEAD) -t gridpulse-api:local .
+docker run --rm -p 127.0.0.1:8000:8000 --read-only --tmpfs /tmp gridpulse-api:local
+```
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GUNICORN_WORKERS`, `GUNICORN_THREADS`, `GUNICORN_TIMEOUT` | 2, 2, 30 | Server sizing |
+| `LOG_LEVEL` | info | Gunicorn log level |
+| `MODEL_VERSION`, `GIT_COMMIT` | empty | Reported by `/model-info`; set as build arguments |
+
+CI builds the image only after the `model-gate` job passes, runs it read-only and runs `docker/smoke_test.sh` against it.
