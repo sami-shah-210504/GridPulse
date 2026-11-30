@@ -108,7 +108,7 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [ ] Flask API and BentoML serving (Flask API in review; BentoML pending)
 - [x] Docker and Docker Compose
 - [ ] GitHub Actions CI/CD
-- [ ] Airflow and Kubeflow pipelines
+- [x] Airflow and Kubeflow pipelines (docs/pipelines.md)
 - [x] Kubernetes deployment (local kind cluster: docs/kubernetes.md)
 - [x] AWS deployment (setup: docs/aws_deployment.md)
 - [ ] Monitoring (Prometheus, Grafana, Evidently)
@@ -202,3 +202,7 @@ When `API_KEY` is set (it is in AWS, from SSM Parameter Store), `/predict` and `
 ## Kubernetes (local)
 
 `k8s/` runs the API image as a 2-replica Deployment behind a NodePort Service on a local [kind](https://kind.sigs.k8s.io/) cluster, with readiness and liveness probes, resource limits and a hardened, read-only pod. Setup and the scaling, restart and load-balancing demonstrations: [docs/kubernetes.md](docs/kubernetes.md).
+
+## Orchestration (Airflow and Kubeflow Pipelines)
+
+`pipelines/airflow/dags/gridpulse_training_dag.py` runs weekly: get data, validate, build features, check drift, and, on drift, run the Kubeflow training pipeline (`pipelines/kubeflow/`: split, train three models, select and gate, package); a candidate that passes the gate is registered in MLflow. Setup, the three Python environments and the demonstrations: [docs/pipelines.md](docs/pipelines.md).
