@@ -12,3 +12,7 @@ scikit-learn==1.5.1
 xgboost==2.1.0
 lightgbm==4.5.0
 joblib==1.6.0
+# kfp.local imports the Docker SDK even for the SubprocessRunner. Without it,
+# "import docker" finds this repository's docker/ folder instead and fails
+# (AttributeError: module 'docker' has no attribute 'DockerClient').
+docker==7.2.0
