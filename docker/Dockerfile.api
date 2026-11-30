@@ -16,11 +16,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=10 \
     OMP_NUM_THREADS=1
 
 WORKDIR /app
 
-# Dependencies first, so code changes do not reinstall them. xgboost is installed
+# Dependencies first, so code changes do not reinstall them. The long pip timeout and
+# retries are for slow connections: the default 15 s timeout aborted a local build
+# halfway through the 154 MB xgboost download. xgboost is installed
 # without its CUDA dependency (nvidia-nccl-cu12, ~200 MB), which only GPU training
 # uses; the import check proves every model type still loads.
 COPY requirements-api.txt .
