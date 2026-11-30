@@ -168,3 +168,13 @@ def test_failed_deployment_prints_the_reason():
     diag = steps["Why did the deployment fail? (service events and stopped tasks)"]
     assert diag["if"].startswith("failure()")
     assert "stoppedReason" in diag["run"] and "events" in diag["run"]
+
+
+def test_failed_deployment_scales_the_service_to_zero():
+    steps = DEPLOY["jobs"]["deploy"]["steps"]
+    names = [st.get("name", "") for st in steps]
+    stop = steps[names.index("Stop the service after a failed deployment")]
+    assert stop["if"].startswith("failure()") and "--desired-count 0" in stop["run"]
+    # after the diagnostics, so the stopped tasks are still listed when they are read
+    assert names.index("Why did the deployment fail? (service events and stopped tasks)") < names.index(
+        "Stop the service after a failed deployment")

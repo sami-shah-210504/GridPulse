@@ -6,6 +6,7 @@ matches the model, secrets or data in the build context, or a container running 
 """
 import ast
 import json
+import os
 import re
 import runpy
 import sys
@@ -115,6 +116,22 @@ def test_dockerfile_bakes_in_no_secrets():
 def test_gunicorn_does_not_preload_the_model():
     ns = runpy.run_path(str(ROOT / "docker" / "gunicorn.conf.py"))
     assert ns["preload_app"] is False and ns["bind"].endswith(":8000")
+
+
+def test_gunicorn_heartbeat_files_go_to_a_writable_directory(tmp_path, monkeypatch):
+    ns = runpy.run_path(str(ROOT / "docker" / "gunicorn.conf.py"))
+    pick = ns["_writable_dir"]
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o500)                       # like Fargate's root-owned /tmp volume
+    open_dir = tmp_path / "open"
+    open_dir.mkdir()
+    if not os.access(locked, os.W_OK):             # (root can write anywhere; skip that check)
+        assert pick(str(locked), str(open_dir)) == str(open_dir)
+    assert pick(str(tmp_path / "missing"), str(open_dir)) == str(open_dir)
+    assert pick(str(tmp_path / "missing")) is None
+    monkeypatch.delenv("GUNICORN_WORKER_TMP_DIR", raising=False)
+    # in the image, /dev/shm comes first
+    assert '"/dev/shm"' in (ROOT / "docker" / "gunicorn.conf.py").read_text().split("worker_tmp_dir =")[1]
 
 
 def test_compose_files():
