@@ -15,10 +15,14 @@ container can mount them anywhere. MODEL_VERSION overrides the reported version
 Fetching a known approved version from the registry:
 
     python -m src.serving.model_loader --alias candidate      # or --version 4
+    python -m src.serving.model_loader --alias production --metrics reports/train_metrics.json
 
 This needs MLFLOW_TRACKING_URI (and the DagsHub username/token) in the environment.
 It downloads the joblib file and features.json from the registered run and writes
-models/model_meta.json, so /model-info reports the registry version.
+models/model_meta.json, so /model-info reports the registry version. With --metrics
+it also writes the train_metrics.json the API reads (features, algorithm and the test
+metrics logged with that run), so an image built around a registry model never carries
+another model's metrics; the deploy workflow uses this for `model_alias: production`.
 """
 from __future__ import annotations
 
@@ -126,7 +130,8 @@ def load(model_path: Path | str | None = None,
 
 
 def download(alias: str | None = "candidate", version: str | None = None,
-             dest_dir: Path | str = ROOT / "models") -> Path:
+             dest_dir: Path | str = ROOT / "models",
+             metrics_path: Path | str | None = None) -> Path:
     """Fetch an approved model version from the MLflow registry into dest_dir.
 
     train.py registers the folder `model_file/` of the selected run (it holds
@@ -155,8 +160,21 @@ def download(alias: str | None = "candidate", version: str | None = None,
             "alias": alias if not version else None, "run_id": mv.run_id,
             "source": mv.source, "features": features}
     (dest_dir / "model_meta.json").write_text(json.dumps(meta, indent=2))
+    if metrics_path:
+        run = client.get_run(mv.run_id).data
+        Path(metrics_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(metrics_path).write_text(json.dumps(
+            run_metrics(run.params, run.tags, run.metrics, features, mv.version), indent=2))
     logger.info("Downloaded %s version %s to %s", REGISTERED_NAME, mv.version, dest_dir)
     return dest_dir / "model.joblib"
+
+
+def run_metrics(params: dict, tags: dict, metrics: dict, features: list, version) -> dict:
+    """train_metrics.json for a registered model, from what its MLflow run logged."""
+    test = {k: metrics[f"test_{k}"] for k in ("r2", "rmse", "mae", "mape") if f"test_{k}" in metrics}
+    return {"selected": params.get("model") or tags.get("model") or "unknown",
+            "features": list(features), "test": test or None,
+            "source": f"{REGISTERED_NAME} version {version} (MLflow registry)"}
 
 
 def main(argv=None) -> int:
@@ -165,8 +183,10 @@ def main(argv=None) -> int:
     group.add_argument("--alias", default="candidate")
     group.add_argument("--version")
     ap.add_argument("--dest", default=str(ROOT / "models"))
+    ap.add_argument("--metrics", help="also write train_metrics.json for this model here")
     args = ap.parse_args(argv)
-    download(alias=None if args.version else args.alias, version=args.version, dest_dir=args.dest)
+    download(alias=None if args.version else args.alias, version=args.version, dest_dir=args.dest,
+             metrics_path=args.metrics)
     return 0
 
 

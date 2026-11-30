@@ -115,6 +115,13 @@ from the latest run's summary.
   7-character commit SHA (ECR > Repositories > gridpulse-api lists the tags). The service
   also rolls back by itself if a new version never becomes healthy (deployment circuit
   breaker).
+- **Deploy the registry's production model (Step 15):** Actions > Deploy > Run workflow,
+  action `deploy`, image tag empty, model `production`. The workflow downloads the model
+  with the `production` alias from DagsHub's MLflow registry (using the `DAGSHUB_USER` and
+  `DAGSHUB_TOKEN` secrets), writes its features and test metrics for `/model-info`, builds
+  the image as `<commit>-v<version>` and deploys it. After a promotion, or after
+  `python -m src.models.promote --rollback`, this puts the change live. Automatic deploys
+  after CI keep using the DVC model. See docs/retraining.md.
 - **Stop (after every demo):** Actions > Deploy > Run workflow, action `stop`. The service
   goes to 0 tasks; nothing runs and the public IP is released.
 - **Delete everything (after grading):** CloudFormation > `gridpulse` > **Delete** (this also

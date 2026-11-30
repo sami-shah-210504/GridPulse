@@ -178,3 +178,19 @@ def test_failed_deployment_scales_the_service_to_zero():
     # after the diagnostics, so the stopped tasks are still listed when they are read
     assert names.index("Why did the deployment fail? (service events and stopped tasks)") < names.index(
         "Stop the service after a failed deployment")
+
+
+def test_deploy_can_build_the_registry_production_model():
+    steps = {st.get("name", ""): st for st in DEPLOY["jobs"]["deploy"]["steps"]}
+    inputs = DEPLOY[True]["workflow_dispatch"]["inputs"]   # YAML reads "on" as True
+    assert inputs["model_alias"]["options"] == ["dvc", "production"]
+    assert inputs["model_alias"]["default"] == "dvc"          # automatic deploys keep the DVC model
+    fetch = steps["Fetch the production model from the registry"]
+    assert "inputs.model_alias == 'production'" in fetch["if"] and "github.event_name == 'workflow_dispatch'" in fetch["if"]
+    assert "--alias production --metrics reports/train_metrics.json" in fetch["run"]
+    assert fetch["env"]["MLFLOW_TRACKING_PASSWORD"] == "${{ secrets.DAGSHUB_TOKEN }}"
+    # the image tag names the model too, and the DVC model is not pulled over it
+    assert "-v$MODEL_VERSION" in steps["Choose the image tag"]["run"]
+    assert "steps.registry.outputs.version == ''" in steps["Pull the approved model (not the datasets)"]["if"]
+    assert '--build-arg MODEL_VERSION="$MODEL_VERSION"' in steps["Build and push the image"]["run"]
+    assert DEPLOY["env"]["MLFLOW_TRACKING_URI"].endswith("/GridPulse.mlflow")
