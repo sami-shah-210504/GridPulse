@@ -2,6 +2,7 @@
 # Everything else (data, .env, .dvc cache, virtualenvs, tests) never reaches Docker.
 *
 !requirements-api.txt
+!requirements-bento.txt
 !configs/pipeline_config.yaml
 !src/
 !models/model.joblib

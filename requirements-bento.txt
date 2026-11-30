@@ -1,0 +1,4 @@
+# BentoML for src/serving/bento_service.py, installed on top of requirements-api.txt
+# (docker/Dockerfile.bento) or in its own environment .venv-bento (docs/bentoml.md).
+# Pinned to the exact version tested; tests/test_bento.py checks the pin.
+bentoml==1.4.40

@@ -30,11 +30,10 @@ import socket
 import time
 import uuid
 
-import numpy as np
 from flask import Flask, Response, g, jsonify, request
 from werkzeug.exceptions import HTTPException
 
-from src.serving import inputs, metrics, model_loader
+from src.serving import inputs, metrics, model_loader, predictor
 from src.utils.config import load_config
 from src.utils.logger import get_logger
 
@@ -150,43 +149,18 @@ def create_app(model: model_loader.LoadedModel | None = None, config: dict | Non
         if not request.is_json:
             return _error(415, "unsupported_media_type", "send JSON with Content-Type: application/json")
         body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            return _error(400, "bad_request", "body must be a JSON object")
-
-        has_instances = "instances" in body
-        has_history = "history" in body or "next" in body
-        if has_instances == has_history:
-            return _error(400, "bad_request",
-                          "send either 'instances', or 'history' together with 'next'")
-        unknown = sorted(set(body) - {"instances", "history", "next"})
-        if unknown:
-            return _error(400, "bad_request", f"unknown top-level fields {unknown}")
-
         try:
-            if has_instances:
-                X = inputs.parse_instances(body["instances"], m.features)
-                timestamps = None
-            else:
-                if "history" not in body or "next" not in body:
-                    return _error(400, "bad_request", "'history' and 'next' must be sent together")
-                X, ts = inputs.parse_history(body["history"], body["next"], cfg, m.features)
-                timestamps = [ts.strftime("%Y-%m-%dT%H:%M:%SZ")]
+            payload, values = predictor.predict(body, m, cfg)
         except inputs.RequestError as exc:
             code = {400: "bad_request", 413: "too_many_rows"}.get(exc.status, "invalid_input")
             return _error(exc.status, code, exc.message, exc.details)
-
-        g.n_rows = len(X)
-        preds = np.asarray(m.predict(X), dtype=float)
-        if preds.shape != (len(X),) or not np.isfinite(preds).all():
+        except predictor.InvalidOutput:
             logger.error("Model returned invalid output (request_id=%s)", g.request_id)
             return _error(500, "internal_error", "model returned an invalid prediction")
 
-        metrics.observe_predictions(preds)
-        out = [{"demand_mwh": round(float(p), 1)} for p in preds]
-        if timestamps:
-            for item, ts in zip(out, timestamps):
-                item["timestamp"] = ts
-        return jsonify({"model_version": m.version, "n": len(out), "predictions": out})
+        g.n_rows = len(values)
+        metrics.observe_predictions(values)
+        return jsonify(payload)
 
     return app
 

@@ -1,0 +1,65 @@
+# GridPulse BentoML service: the same model and checks as the Flask API, served by BentoML.
+#
+# Everything up to and including the dependency install is identical to
+# docker/Dockerfile.api (a test checks this), so Docker reuses the API image's cached
+# layers and the large xgboost download is not repeated. Build after `dvc pull`:
+#   docker compose --profile bento up --build -d        # http://localhost:3001
+FROM python:3.12-slim
+
+# xgboost and lightgbm need the OpenMP runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=10 \
+    OMP_NUM_THREADS=1
+
+WORKDIR /app
+
+# Dependencies first, so code changes do not reinstall them. The long pip timeout and
+# retries are for slow connections: the default 15 s timeout aborted a local build
+# halfway through the 154 MB xgboost download. xgboost is installed
+# without its CUDA dependency (nvidia-nccl-cu12, ~200 MB), which only GPU training
+# uses; the import check proves every model type still loads.
+COPY requirements-api.txt .
+RUN grep -v '^xgboost==' requirements-api.txt > /tmp/requirements-no-xgb.txt \
+ && pip install -r /tmp/requirements-no-xgb.txt \
+ && pip install --no-deps "$(grep '^xgboost==' requirements-api.txt)" \
+ && python -c "import xgboost, lightgbm, sklearn; print('xgboost', xgboost.__version__)" \
+ && rm /tmp/requirements-no-xgb.txt
+
+# BentoML itself, pinned in its own file (kept out of requirements.txt, where its
+# dependencies would have to agree with Feast's and MLflow's)
+COPY requirements-bento.txt .
+RUN pip install -r requirements-bento.txt \
+ && python -c "import bentoml; print('bentoml', bentoml.__version__)"
+
+# Code, config and the approved model (no data, no secrets: see .dockerignore)
+COPY configs/pipeline_config.yaml configs/
+COPY src/ src/
+COPY reports/train_metrics.json reports/
+COPY models/ models/
+
+ARG MODEL_VERSION=""
+ARG GIT_COMMIT=""
+# BentoML keeps its working files under BENTOML_HOME; with a read-only container
+# only /tmp is writable
+ENV MODEL_VERSION=${MODEL_VERSION} \
+    GIT_COMMIT=${GIT_COMMIT} \
+    HOME=/tmp \
+    BENTOML_HOME=/tmp/bentoml \
+    BENTOML_DO_NOT_TRACK=true
+
+RUN useradd --system --uid 10001 --no-create-home app && chown -R app /app
+USER app
+
+EXPOSE 3000
+HEALTHCHECK --interval=15s --timeout=3s --start-period=30s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/readyz', timeout=2)" || exit 1
+
+CMD ["bentoml", "serve", "src.serving.bento_service:GridPulse", "--host", "0.0.0.0", "--port", "3000"]
