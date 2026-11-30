@@ -21,6 +21,10 @@ spec:
     metadata:
       labels:
         app: gridpulse-api
+      annotations:                            # for a Prometheus that discovers pods
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
     spec:
       automountServiceAccountToken: false     # the API never talks to Kubernetes
       securityContext:

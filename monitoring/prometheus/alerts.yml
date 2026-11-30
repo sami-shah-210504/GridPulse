@@ -1,0 +1,68 @@
+# Alert rules for the GridPulse API. Prometheus shows them at http://localhost:9090/alerts
+# (pending, then firing once the condition has held for the "for" time). Routing them to
+# email or chat would need Alertmanager, which this project does not run.
+groups:
+  - name: gridpulse-api
+    rules:
+      - alert: GridPulseApiDown
+        expr: up{job="gridpulse-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: The GridPulse API is not answering
+          description: Prometheus could not scrape {{ $labels.instance }} for 1 minute.
+
+      - alert: GridPulseModelNotLoaded
+        expr: max(gridpulse_model_loaded) == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: The API is running without a model
+          description: /health returns 503 and every prediction is refused.
+
+      - alert: GridPulseHighErrorRate
+        expr: |
+          sum(rate(gridpulse_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(gridpulse_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 5% of requests fail with a server error
+          description: Check the API logs for "Unhandled error" lines.
+
+      - alert: GridPulseManyRejectedRequests
+        expr: |
+          sum(rate(gridpulse_http_requests_total{endpoint="/predict", status=~"4.."}[2m]))
+            / sum(rate(gridpulse_http_requests_total{endpoint="/predict"}[2m])) > 0.25
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 25% of prediction requests are rejected
+          description: Clients are sending invalid input (missing features, out-of-range values) or the wrong API key; an upstream data problem looks like this.
+
+      - alert: GridPulseSlowPredictions
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(gridpulse_http_request_duration_seconds_bucket{endpoint="/predict"}[5m]))) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 95% of predictions take longer than 0.5 s
+          description: The service is overloaded or a worker is stuck; consider more workers or replicas.
+
+      - alert: GridPulsePredictionsOutOfRange
+        expr: |
+          (sum(rate(gridpulse_predicted_demand_mwh_sum[30m])) / sum(rate(gridpulse_predicted_demand_mwh_count[30m])) < 12000)
+          or
+          (sum(rate(gridpulse_predicted_demand_mwh_sum[30m])) / sum(rate(gridpulse_predicted_demand_mwh_count[30m])) > 35000)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The average predicted demand is outside 12,000 to 35,000 MWh
+          description: A sanity check on the model's output; input drift itself is checked by the Evidently job (src/monitoring/monitor.py).

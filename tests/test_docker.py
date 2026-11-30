@@ -40,8 +40,10 @@ def pins(path):
 # Python import name -> pip package name, for the packages the API uses
 IMPORT_TO_PACKAGE = {"yaml": "pyyaml", "dotenv": "python-dotenv", "sklearn": "scikit-learn",
                      "flask": "flask", "werkzeug": "flask", "pandas": "pandas", "numpy": "numpy",
-                     "joblib": "joblib", "xgboost": "xgboost", "lightgbm": "lightgbm"}
+                     "joblib": "joblib", "xgboost": "xgboost", "lightgbm": "lightgbm",
+                     "prometheus_client": "prometheus-client"}
 API_MODULES = ["src/serving/app.py", "src/serving/inputs.py", "src/serving/model_loader.py",
+               "src/serving/metrics.py",
                "src/features/preprocessing.py", "src/utils/config.py", "src/utils/logger.py"]
 
 
