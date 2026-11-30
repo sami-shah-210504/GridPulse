@@ -169,9 +169,9 @@ def test_dag_retries_schedule_and_branches_statically():
     assert '"retries": 2' in src and 'schedule="@weekly"' in src and "catchup=False" in src
     funcs = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
     assert {"decide_retraining", "gate_result"} <= funcs
-    for task in ("get_raw_data", "validate", "build_features", "check_drift", "decide_retraining",
-                 "run_training_pipeline", "gate_result", "register_candidate", "gate_failed",
-                 "skip_training", "done"):
+    for task in ("get_raw_data", "validate", "build_features", "check_drift", "check_performance",
+                 "decide_retraining", "run_training_pipeline", "gate_result", "register_candidate",
+                 "promote_candidate", "gate_failed", "skip_training", "done"):
         assert f'"{task}"' in src, task
 
 
@@ -183,3 +183,5 @@ def test_dag_loads_in_airflow():
     dag = bag.get_dag("gridpulse_training")
     assert dag.get_task("decide_retraining").downstream_task_ids == {"run_training_pipeline", "skip_training"}
     assert dag.get_task("gate_result").downstream_task_ids == {"register_candidate", "gate_failed"}
+    assert dag.get_task("register_candidate").downstream_task_ids == {"promote_candidate"}
+    assert dag.get_task("decide_retraining").upstream_task_ids == {"check_drift", "check_performance"}

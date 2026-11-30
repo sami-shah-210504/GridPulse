@@ -112,7 +112,7 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [x] Kubernetes deployment (local kind cluster: docs/kubernetes.md)
 - [x] AWS deployment (setup: docs/aws_deployment.md)
 - [x] Monitoring (Prometheus, Grafana, Evidently: docs/monitoring.md)
-- [ ] Automated retraining, promotion and rollback
+- [x] Automated retraining, promotion and rollback (docs/retraining.md)
 ## Data versioning (DVC + DagsHub)
 ```bash
 dvc remote modify origin --local auth basic
@@ -204,6 +204,18 @@ python -m src.monitoring.traffic --minutes 5           # demonstration traffic; 
 ```
 
 Metrics, alerts and the demonstrations: [docs/monitoring.md](docs/monitoring.md).
+
+## Retraining, promotion and rollback
+
+The weekly Airflow run retrains when the inputs drift (`src/monitoring/monitor.py`) or the served model's accuracy on the latest labelled hours degrades (`src/monitoring/performance.py`). A retrained model that passes the quality gate is registered as `candidate`, and `src/models/promote.py` makes it `production` only if it beats the current production model on the same test period; the replaced model is kept as `previous`.
+
+```bash
+python -m src.monitoring.performance          # exit 0 ok, 98 degraded
+python -m src.models.promote --dry-run        # would the candidate be promoted?
+python -m src.models.promote --rollback       # production <-> previous
+```
+
+Details: [docs/retraining.md](docs/retraining.md).
 
 ## AWS deployment
 
