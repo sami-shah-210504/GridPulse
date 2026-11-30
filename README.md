@@ -111,7 +111,7 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [x] Airflow and Kubeflow pipelines (docs/pipelines.md)
 - [x] Kubernetes deployment (local kind cluster: docs/kubernetes.md)
 - [x] AWS deployment (setup: docs/aws_deployment.md)
-- [ ] Monitoring (Prometheus, Grafana, Evidently)
+- [x] Monitoring (Prometheus, Grafana, Evidently: docs/monitoring.md)
 - [ ] Automated retraining, promotion and rollback
 ## Data versioning (DVC + DagsHub)
 ```bash
@@ -176,6 +176,7 @@ docker compose down
 
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build   # development: Flask reloader, source mounted
 docker compose --profile tracking up -d       # optional local MLflow server on http://localhost:5000
+docker compose --profile monitoring up -d     # also Prometheus (:9090) and Grafana (:3000), see below
 ```
 
 Without Compose:
@@ -192,6 +193,17 @@ docker run --rm -p 127.0.0.1:8000:8000 --read-only --tmpfs /tmp gridpulse-api:lo
 | `MODEL_VERSION`, `GIT_COMMIT` | empty | Reported by `/model-info`; set as build arguments |
 
 CI builds the image only after the `model-gate` job passes, runs it read-only and runs `docker/smoke_test.sh` against it.
+
+## Monitoring (Prometheus and Grafana)
+
+The API exports request counts, latency, predictions, the predicted-demand distribution and the model version at `GET /metrics`. The `monitoring` Compose profile adds Prometheus, which scrapes it and evaluates the alert rules in `monitoring/prometheus/alerts.yml`, and Grafana with the provisioned "GridPulse API" dashboard.
+
+```bash
+docker compose --profile monitoring up --build -d     # Prometheus http://localhost:9090, Grafana http://localhost:3000
+python -m src.monitoring.traffic --minutes 5           # demonstration traffic; --bad-share 0.5 triggers an alert
+```
+
+Metrics, alerts and the demonstrations: [docs/monitoring.md](docs/monitoring.md).
 
 ## AWS deployment
 

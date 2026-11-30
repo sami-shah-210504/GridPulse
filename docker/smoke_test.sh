@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for a running API container: health, metadata, one valid and two
-# invalid predictions. Usage: docker/smoke_test.sh [base_url]   (default http://localhost:8000)
+# invalid predictions, and the Prometheus metrics that count them.
+# Usage: docker/smoke_test.sh [base_url]   (default http://localhost:8000)
 # If API_KEY is set in the environment, it is sent as X-API-Key, and a request
 # without the key must be refused with 401.
 # The sample is the feature row for 2023-01-08 00:00 UTC; actual demand was 22,131 MWh.
@@ -37,6 +38,22 @@ echo "$code"; [ "$code" = 415 ] || fail "expected 415, got $code"
 echo "--- POST /predict (missing features, expect 422)"
 code=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH[@]}" -X POST "$BASE/predict" -H 'Content-Type: application/json' -d '{"instances":[{"temperature_c":12.3}]}')
 echo "$code"; [ "$code" = 422 ] || fail "expected 422, got $code"
+
+echo "--- GET /metrics (the requests above are counted, across all workers)"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/metrics")
+if [ "$code" = 404 ]; then
+  echo "skipped: this image predates /metrics (a rollback to an older tag)"
+else
+metrics=$(curl -fsS "$BASE/metrics") || fail "/metrics returned $code"
+echo "$metrics" | grep -E '^gridpulse_(predictions_total|model_loaded|model_info)' || true
+python3 -c '
+import re, sys
+t = sys.argv[1]
+m = re.search(r"^gridpulse_predictions_total (\S+)$", t, re.M)
+assert m and float(m.group(1)) >= 1, "no predictions counted"
+assert re.search(r"^gridpulse_http_requests_total\{[^}]*status=\"422\"[^}]*\} ", t, re.M), "the 422 response was not counted"
+' "$metrics" || fail "/metrics"
+fi
 
 if [ -n "${API_KEY:-}" ]; then
   echo "--- POST /predict (no API key, expect 401)"

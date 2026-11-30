@@ -3,18 +3,24 @@
     GET  /health      200 when a model is loaded, 503 otherwise (readiness probe)
     GET  /model-info  model version, algorithm, file hash, features, test metrics
     POST /predict     forecasts; see src/serving/inputs.py for the two request shapes
+    GET  /metrics     Prometheus metrics (src/serving/metrics.py)
 
 Development:  python -m src.serving.app            (Flask dev server, port 8000)
 Production:   gunicorn -w 2 -b 0.0.0.0:8000 "src.serving.app:create_app()"
 
 Logging: one line per request with method, path, status, latency, number of rows
-and model version. Request bodies and prediction values are never logged.
+and model version. Request bodies and prediction values are never logged. Successful
+/health and /metrics calls are not logged: load balancers, Kubernetes probes and
+Prometheus call them every few seconds, which would bury the real requests. They are
+still counted in the metrics, and a failing /health is logged.
 
 Access control: when the API_KEY environment variable is set (the AWS deployment
 injects it from SSM Parameter Store), /predict and /model-info require the header
 `X-API-Key: <key>`; /health stays open so health checks work. Several keys can be
 given comma-separated, which allows rotating a key without downtime. Without
 API_KEY (local development, CI) the API is open and logs a warning at start-up.
+/metrics also stays open, like /health: Prometheus scrapes it without a key, and it
+holds only counts, latencies, the predicted-value distribution and the model version.
 """
 from __future__ import annotations
 
@@ -25,15 +31,16 @@ import time
 import uuid
 
 import numpy as np
-from flask import Flask, g, jsonify, request
+from flask import Flask, Response, g, jsonify, request
 from werkzeug.exceptions import HTTPException
 
-from src.serving import inputs, model_loader
+from src.serving import inputs, metrics, model_loader
 from src.utils.config import load_config
 from src.utils.logger import get_logger
 
 logger = get_logger("gridpulse.api")
 MAX_BODY_BYTES = 1_000_000
+QUIET_PATHS = ("/health", "/metrics")   # not logged when they succeed
 # the container's hostname: the pod name in Kubernetes, the task's in ECS. Reported in
 # /health and the X-Served-By header so load balancing across replicas can be seen.
 INSTANCE = socket.gethostname()
@@ -63,6 +70,8 @@ def create_app(model: model_loader.LoadedModel | None = None, config: dict | Non
             logger.error("Model not loaded: %s", exc)
 
     app.extensions["gridpulse"] = state
+    m = state["model"]
+    metrics.set_model(m.version if m else None, m.info.get("algorithm") if m else None)
     api_keys = [k.strip() for k in os.environ.get("API_KEY", "").split(",") if k.strip()]
     if not api_keys:
         logger.warning("API_KEY is not set: /predict and /model-info are open (development mode)")
@@ -84,12 +93,19 @@ def create_app(model: model_loader.LoadedModel | None = None, config: dict | Non
 
     @app.after_request
     def _log(response):
-        latency_ms = (time.perf_counter() - g.start) * 1000
+        seconds = time.perf_counter() - g.start
+        latency_ms = seconds * 1000
         m = state["model"]
         response.headers["X-Request-ID"] = g.request_id
         response.headers["X-Served-By"] = INSTANCE
         if m is not None:
             response.headers["X-Model-Version"] = m.version
+        if request.path != "/metrics":
+            # the route template, so random URLs cannot create new label values
+            endpoint = request.url_rule.rule if request.url_rule is not None else "unmatched"
+            metrics.observe_request(endpoint, request.method, response.status_code, seconds)
+        if request.path in QUIET_PATHS and response.status_code < 400:
+            return response
         logger.info("request_id=%s method=%s path=%s status=%d latency_ms=%.1f rows=%d model=%s",
                     g.request_id, request.method, request.path, response.status_code,
                     latency_ms, g.n_rows, m.version if m else "none")
@@ -113,6 +129,11 @@ def create_app(model: model_loader.LoadedModel | None = None, config: dict | Non
                             "reason": state["load_error"] or "no model", "instance": INSTANCE}), 503
         return jsonify({"status": "ok", "model_loaded": True, "model_version": m.version,
                         "instance": INSTANCE})
+
+    @app.get("/metrics")
+    def prometheus_metrics():
+        body, content_type = metrics.render()
+        return Response(body, content_type=content_type)
 
     @app.get("/model-info")
     def model_info():
@@ -160,6 +181,7 @@ def create_app(model: model_loader.LoadedModel | None = None, config: dict | Non
             logger.error("Model returned invalid output (request_id=%s)", g.request_id)
             return _error(500, "internal_error", "model returned an invalid prediction")
 
+        metrics.observe_predictions(preds)
         out = [{"demand_mwh": round(float(p), 1)} for p in preds]
         if timestamps:
             for item, ts in zip(out, timestamps):

@@ -3,8 +3,7 @@
 #   docker compose up --build -d          # API on http://localhost:8000
 #   docker compose --profile tracking up -d   # also a local MLflow server on :5000
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build   # development
-#
-# Prometheus and Grafana are added here in Step 14.
+#   docker compose --profile monitoring up --build -d   # also Prometheus (:9090) and Grafana (:3000)
 services:
   api:
     build:
@@ -38,5 +37,46 @@ services:
       - mlflow-data:/mlflow
     restart: unless-stopped
 
+  prometheus:
+    profiles: ["monitoring"]      # only started with --profile monitoring
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:12.1.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Grafana asks for a new password at the first login while this is "admin";
+      # or set GRAFANA_ADMIN_PASSWORD in .env
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/gridpulse-api.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
 volumes:
   mlflow-data:
+  prometheus-data:
+  grafana-data:
