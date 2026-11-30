@@ -1,0 +1,665 @@
+# PIPELINE DEFINITION
+# Name: gridpulse-training
+# Description: Split, train three models, select and gate, package the candidate.
+# Inputs:
+#    features_path: str
+#    min_r2: float [Default: 0.95]
+#    out_dir: str
+#    params_path: str
+#    repo_root: str
+#    rmse_tolerance: float [Default: 0.02]
+#    train_frac: float [Default: 0.7]
+#    val_frac: float [Default: 0.15]
+# Outputs:
+#    Output: str
+components:
+  comp-package-candidate:
+    executorLabel: exec-package-candidate
+    inputDefinitions:
+      artifacts:
+        report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        selected:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        decision:
+          parameterType: STRING
+        out_dir:
+          parameterType: STRING
+        repo_root:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-select-and-gate:
+    executorLabel: exec-select-and-gate
+    inputDefinitions:
+      artifacts:
+        lightgbm:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        random_forest:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        test:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        val:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        xgboost:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        min_r2:
+          parameterType: NUMBER_DOUBLE
+        repo_root:
+          parameterType: STRING
+        rmse_tolerance:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+        selected:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-split-data:
+    executorLabel: exec-split-data
+    inputDefinitions:
+      parameters:
+        features_path:
+          parameterType: STRING
+        repo_root:
+          parameterType: STRING
+        train_frac:
+          parameterType: NUMBER_DOUBLE
+        val_frac:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      artifacts:
+        test:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        train:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        val:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-train-model:
+    executorLabel: exec-train-model
+    inputDefinitions:
+      artifacts:
+        train:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        val:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        model_name:
+          parameterType: STRING
+        params_path:
+          parameterType: STRING
+        repo_root:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-train-model-2:
+    executorLabel: exec-train-model-2
+    inputDefinitions:
+      artifacts:
+        train:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        val:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        model_name:
+          parameterType: STRING
+        params_path:
+          parameterType: STRING
+        repo_root:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-train-model-3:
+    executorLabel: exec-train-model-3
+    inputDefinitions:
+      artifacts:
+        train:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        val:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        model_name:
+          parameterType: STRING
+        params_path:
+          parameterType: STRING
+        repo_root:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-package-candidate:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - package_candidate
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.2'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef package_candidate(repo_root: str, out_dir: str, decision: str,\n\
+          \                      selected: Input[Model], report: Input[Artifact])\
+          \ -> str:\n    \"\"\"Step D: write a passing candidate as model.joblib +\
+          \ train_metrics.json, the layout\n    the API image and the regression tests\
+          \ use. A failing candidate is not written.\n    Registration in MLflow is\
+          \ done by the Airflow DAG, which runs in the environment\n    that has MLflow\
+          \ and the DagsHub credentials.\"\"\"\n    import json\n    import sys\n\
+          \    sys.path.insert(0, repo_root)\n    from src.pipeline import steps\n\
+          \n    with open(report.path) as f:\n        result = json.load(f)\n    assert\
+          \ result[\"decision\"] == decision\n    steps.package(selected.path, result,\
+          \ out_dir)\n    return decision\n\n"
+        image: gridpulse-ml:latest
+    exec-select-and-gate:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - select_and_gate
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.2'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef select_and_gate(repo_root: str, min_r2: float, rmse_tolerance:\
+          \ float,\n                    xgboost: Input[Model], lightgbm: Input[Model],\
+          \ random_forest: Input[Model],\n                    val: Input[Dataset],\
+          \ test: Input[Dataset],\n                    selected: Output[Model], report:\
+          \ Output[Artifact],\n                    metrics: Output[Metrics]) -> str:\n\
+          \    \"\"\"Step C: pick the model as train.py does and apply the quality\
+          \ gate on the\n    validation and test sets. Returns PASS or FAIL.\"\"\"\
+          \n    import json\n    import shutil\n    import sys\n    sys.path.insert(0,\
+          \ repo_root)\n    from src.pipeline import steps\n\n    paths = {\"xgboost\"\
+          : xgboost.path, \"lightgbm\": lightgbm.path, \"random_forest\": random_forest.path}\n\
+          \    result = steps.select_and_gate(paths, val.path, test.path, min_r2,\
+          \ rmse_tolerance)\n    shutil.copy(paths[result[\"selected\"]], selected.path)\n\
+          \    selected.metadata.update({\"model_name\": result[\"selected\"], \"\
+          decision\": result[\"decision\"]})\n    with open(report.path, \"w\") as\
+          \ f:\n        json.dump(result, f, indent=2)\n    best = result[\"validation\"\
+          ][result[\"selected\"]]\n    metrics.log_metric(\"val_r2\", float(best[\"\
+          r2\"]))\n    metrics.log_metric(\"val_rmse\", float(best[\"rmse\"]))\n \
+          \   if result[\"test\"]:\n        metrics.log_metric(\"test_r2\", float(result[\"\
+          test\"][\"r2\"]))\n        metrics.log_metric(\"test_rmse\", float(result[\"\
+          test\"][\"rmse\"]))\n    return result[\"decision\"]\n\n"
+        image: gridpulse-ml:latest
+    exec-split-data:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - split_data
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.2'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef split_data(repo_root: str, features_path: str, train_frac: float,\
+          \ val_frac: float,\n               train: Output[Dataset], val: Output[Dataset],\
+          \ test: Output[Dataset]) -> str:\n    \"\"\"Step A: chronological train\
+          \ / validation / test split of the feature table.\"\"\"\n    import json\n\
+          \    import sys\n    sys.path.insert(0, repo_root)\n    from src.pipeline\
+          \ import steps\n\n    info = steps.split(features_path, train_frac, val_frac,\
+          \ train.path, val.path, test.path)\n    for art, name in ((train, \"train\"\
+          ), (val, \"val\"), (test, \"test\")):\n        art.metadata.update(info[name])\n\
+          \    return json.dumps(info)\n\n"
+        image: gridpulse-ml:latest
+    exec-train-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.2'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_model(repo_root: str, model_name: str, params_path: str,\n\
+          \                train: Input[Dataset], val: Input[Dataset],\n         \
+          \       model: Output[Model], metrics: Output[Metrics]):\n    \"\"\"Step\
+          \ B: fit one model with its tuned parameters and score it on validation.\"\
+          \"\"\n    import sys\n    sys.path.insert(0, repo_root)\n    from src.pipeline\
+          \ import steps\n\n    params = steps.tuned_params(params_path, model_name)\n\
+          \    result = steps.train(model_name, train.path, val.path, model.path,\
+          \ params)\n    model.metadata.update({\"model_name\": model_name, \"params\"\
+          : params})\n    for key in (\"r2\", \"rmse\", \"mae\", \"mape\", \"size_mb\"\
+          , \"train_secs\"):\n        metrics.log_metric(f\"val_{key}\", float(result[key]))\n\
+          \n"
+        image: gridpulse-ml:latest
+        resources:
+          cpuLimit: 2.0
+          memoryLimit: 4.0
+          resourceCpuLimit: '2'
+          resourceMemoryLimit: 4G
+    exec-train-model-2:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.2'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_model(repo_root: str, model_name: str, params_path: str,\n\
+          \                train: Input[Dataset], val: Input[Dataset],\n         \
+          \       model: Output[Model], metrics: Output[Metrics]):\n    \"\"\"Step\
+          \ B: fit one model with its tuned parameters and score it on validation.\"\
+          \"\"\n    import sys\n    sys.path.insert(0, repo_root)\n    from src.pipeline\
+          \ import steps\n\n    params = steps.tuned_params(params_path, model_name)\n\
+          \    result = steps.train(model_name, train.path, val.path, model.path,\
+          \ params)\n    model.metadata.update({\"model_name\": model_name, \"params\"\
+          : params})\n    for key in (\"r2\", \"rmse\", \"mae\", \"mape\", \"size_mb\"\
+          , \"train_secs\"):\n        metrics.log_metric(f\"val_{key}\", float(result[key]))\n\
+          \n"
+        image: gridpulse-ml:latest
+        resources:
+          cpuLimit: 2.0
+          memoryLimit: 4.0
+          resourceCpuLimit: '2'
+          resourceMemoryLimit: 4G
+    exec-train-model-3:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.2'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_model(repo_root: str, model_name: str, params_path: str,\n\
+          \                train: Input[Dataset], val: Input[Dataset],\n         \
+          \       model: Output[Model], metrics: Output[Metrics]):\n    \"\"\"Step\
+          \ B: fit one model with its tuned parameters and score it on validation.\"\
+          \"\"\n    import sys\n    sys.path.insert(0, repo_root)\n    from src.pipeline\
+          \ import steps\n\n    params = steps.tuned_params(params_path, model_name)\n\
+          \    result = steps.train(model_name, train.path, val.path, model.path,\
+          \ params)\n    model.metadata.update({\"model_name\": model_name, \"params\"\
+          : params})\n    for key in (\"r2\", \"rmse\", \"mae\", \"mape\", \"size_mb\"\
+          , \"train_secs\"):\n        metrics.log_metric(f\"val_{key}\", float(result[key]))\n\
+          \n"
+        image: gridpulse-ml:latest
+        resources:
+          cpuLimit: 2.0
+          memoryLimit: 4.0
+          resourceCpuLimit: '2'
+          resourceMemoryLimit: 4G
+pipelineInfo:
+  description: Split, train three models, select and gate, package the candidate.
+  name: gridpulse-training
+root:
+  dag:
+    outputs:
+      parameters:
+        Output:
+          valueFromParameter:
+            outputParameterKey: Output
+            producerSubtask: package-candidate
+    tasks:
+      package-candidate:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-package-candidate
+        dependentTasks:
+        - select-and-gate
+        inputs:
+          artifacts:
+            report:
+              taskOutputArtifact:
+                outputArtifactKey: report
+                producerTask: select-and-gate
+            selected:
+              taskOutputArtifact:
+                outputArtifactKey: selected
+                producerTask: select-and-gate
+          parameters:
+            decision:
+              taskOutputParameter:
+                outputParameterKey: Output
+                producerTask: select-and-gate
+            out_dir:
+              componentInputParameter: out_dir
+            repo_root:
+              componentInputParameter: repo_root
+        taskInfo:
+          name: 'D: package candidate'
+      select-and-gate:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-select-and-gate
+        dependentTasks:
+        - split-data
+        - train-model
+        - train-model-2
+        - train-model-3
+        inputs:
+          artifacts:
+            lightgbm:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-model-2
+            random_forest:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-model-3
+            test:
+              taskOutputArtifact:
+                outputArtifactKey: test
+                producerTask: split-data
+            val:
+              taskOutputArtifact:
+                outputArtifactKey: val
+                producerTask: split-data
+            xgboost:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-model
+          parameters:
+            min_r2:
+              componentInputParameter: min_r2
+            repo_root:
+              componentInputParameter: repo_root
+            rmse_tolerance:
+              componentInputParameter: rmse_tolerance
+        taskInfo:
+          name: 'C: select model and quality gate'
+      split-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-split-data
+        inputs:
+          parameters:
+            features_path:
+              componentInputParameter: features_path
+            repo_root:
+              componentInputParameter: repo_root
+            train_frac:
+              componentInputParameter: train_frac
+            val_frac:
+              componentInputParameter: val_frac
+        taskInfo:
+          name: 'A: split train / val / test'
+      train-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-model
+        dependentTasks:
+        - split-data
+        inputs:
+          artifacts:
+            train:
+              taskOutputArtifact:
+                outputArtifactKey: train
+                producerTask: split-data
+            val:
+              taskOutputArtifact:
+                outputArtifactKey: val
+                producerTask: split-data
+          parameters:
+            model_name:
+              runtimeValue:
+                constant: xgboost
+            params_path:
+              componentInputParameter: params_path
+            repo_root:
+              componentInputParameter: repo_root
+        taskInfo:
+          name: 'B: train xgboost'
+      train-model-2:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-model-2
+        dependentTasks:
+        - split-data
+        inputs:
+          artifacts:
+            train:
+              taskOutputArtifact:
+                outputArtifactKey: train
+                producerTask: split-data
+            val:
+              taskOutputArtifact:
+                outputArtifactKey: val
+                producerTask: split-data
+          parameters:
+            model_name:
+              runtimeValue:
+                constant: lightgbm
+            params_path:
+              componentInputParameter: params_path
+            repo_root:
+              componentInputParameter: repo_root
+        taskInfo:
+          name: 'B: train lightgbm'
+      train-model-3:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-model-3
+        dependentTasks:
+        - split-data
+        inputs:
+          artifacts:
+            train:
+              taskOutputArtifact:
+                outputArtifactKey: train
+                producerTask: split-data
+            val:
+              taskOutputArtifact:
+                outputArtifactKey: val
+                producerTask: split-data
+          parameters:
+            model_name:
+              runtimeValue:
+                constant: random_forest
+            params_path:
+              componentInputParameter: params_path
+            repo_root:
+              componentInputParameter: repo_root
+        taskInfo:
+          name: 'B: train random_forest'
+  inputDefinitions:
+    parameters:
+      features_path:
+        parameterType: STRING
+      min_r2:
+        defaultValue: 0.95
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      out_dir:
+        parameterType: STRING
+      params_path:
+        parameterType: STRING
+      repo_root:
+        parameterType: STRING
+      rmse_tolerance:
+        defaultValue: 0.02
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      train_frac:
+        defaultValue: 0.7
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      val_frac:
+        defaultValue: 0.15
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+  outputDefinitions:
+    parameters:
+      Output:
+        parameterType: STRING
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.2
