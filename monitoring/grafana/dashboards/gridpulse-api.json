@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "refresh": "10s",
   "time": {
@@ -108,7 +108,7 @@
             "uid": "prometheus"
           },
           "expr": "max by (version, algorithm) (gridpulse_model_info)",
-          "legendFormat": "v{{version}} ({{algorithm}})"
+          "legendFormat": "{{version}} ({{algorithm}})"
         }
       ],
       "fieldConfig": {
@@ -194,7 +194,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(gridpulse_http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(gridpulse_http_requests_total[5m])), 1e-9)",
+          "expr": "100 * (sum(rate(gridpulse_http_requests_total{status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(gridpulse_http_requests_total[5m])), 1e-9)",
           "legendFormat": ""
         }
       ],
@@ -382,18 +382,38 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(gridpulse_http_requests_total{endpoint=\"/predict\", status=~\"4..\"}[1m])) / clamp_min(sum(rate(gridpulse_http_requests_total{endpoint=\"/predict\"}[1m])), 1e-9)",
+          "expr": "(sum(rate(gridpulse_http_requests_total{endpoint=\"/predict\", status=~\"4..\"}[1m])) or vector(0)) / clamp_min(sum(rate(gridpulse_http_requests_total{endpoint=\"/predict\"}[1m])), 1e-9)",
           "legendFormat": "4xx share"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit"
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.25
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
         },
         "overrides": []
       },
       "options": {},
-      "description": "Alert GridPulseManyRejectedRequests fires above 25% for 2 minutes"
+      "description": "Share of /predict requests answered with 4xx. The red line is the 25% threshold of the alert GridPulseManyRejectedRequests (which also needs 2 minutes above it)"
     },
     {
       "id": 9,
