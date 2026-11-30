@@ -195,6 +195,15 @@ def test_a_registry_error_is_not_mistaken_for_a_missing_alias():
     reg.client = Missing()
     assert reg.version_for("production") is None
 
+    from mlflow.exceptions import RestException
+
+    class DagsHubMissing:            # what DagsHub answers for an alias that is not set
+        def get_model_version_by_alias(self, name, alias):
+            raise RestException({"error_code": "INVALID_PARAMETER_VALUE"})
+
+    reg.client = DagsHubMissing()
+    assert reg.version_for("previous") is None
+
 
 # --- live accuracy -----------------------------------------------------------------
 

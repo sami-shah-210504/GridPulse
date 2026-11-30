@@ -52,6 +52,7 @@ CANDIDATE, PRODUCTION, PREVIOUS = "candidate", "production", "previous"
 MIN_IMPROVEMENT = 0.01                          # candidate RMSE must be at least 1% lower
 BASELINE_LAGS = (168, 24, 1)                    # as in training
 REPORT = ROOT / "reports" / "promotion.json"
+ALIAS_NOT_SET = ("RESOURCE_DOES_NOT_EXIST", "INVALID_PARAMETER_VALUE")
 
 
 class PromotionError(Exception):
@@ -78,8 +79,10 @@ class MlflowRegistry:
             return str(self.client.get_model_version_by_alias(self.name, alias).version)
         except self._error as exc:
             # only "alias not set" means None; an authentication or network error must not
-            # look like an empty registry, or promotion would act on a wrong picture
-            if exc.error_code == "RESOURCE_DOES_NOT_EXIST" or exc.get_http_status_code() == 404:
+            # look like an empty registry, or promotion would act on a wrong picture.
+            # MLflow's own server answers RESOURCE_DOES_NOT_EXIST for an unset alias;
+            # DagsHub answers INVALID_PARAMETER_VALUE (found on the first real run).
+            if exc.error_code in ALIAS_NOT_SET or exc.get_http_status_code() == 404:
                 return None
             raise
 
