@@ -6,6 +6,10 @@ An end-to-end MLOps system that predicts hourly electricity demand, with automat
 **Models:** XGBoost, LightGBM, Random Forest, with a seasonal baseline for comparison.
 **Why it matters:** time-based validation, changing seasonal patterns, and measurable prediction error make it a realistic forecasting problem.
 
+**Data sources and licences.**
+- Electricity demand: Source: U.S. Energy Information Administration (EIA), Open Data API, hourly demand for the California ISO balancing authority. U.S. Government data, in the public domain.
+- Weather: weather data by [Open-Meteo.com](https://open-meteo.com/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes made: hourly values for one location (37.77, -122.42) were aligned to UTC, short gaps of up to 6 hours were filled by interpolation, and the values were used to build model features. The free Open-Meteo API is used for non-commercial, academic purposes only.
+
 ## Team
 
 | Student | Name | Primary role |
