@@ -83,6 +83,17 @@ def test_gate_failure_writes_no_model(table, tmp_path):
     assert sorted(p.name for p in (tmp_path / "cand").iterdir()) == ["pipeline_result.json"]
 
 
+def test_a_failed_run_removes_the_previous_candidate(table, tmp_path):
+    d, _, models = table
+    passed = steps.select_and_gate(models, d / "val.parquet", d / "test.parquet", min_r2=0.9)
+    steps.package(models[passed["selected"]], passed, tmp_path / "cand")
+    assert (tmp_path / "cand" / "model.joblib").exists()
+    failed = steps.select_and_gate(models, d / "val.parquet", d / "test.parquet", min_r2=0.99999)
+    steps.package(models[failed["selected"]], failed, tmp_path / "cand")
+    assert sorted(p.name for p in (tmp_path / "cand").iterdir()) == ["pipeline_result.json"]
+    assert json.loads((tmp_path / "cand" / "pipeline_result.json").read_text())["decision"] == "FAIL"
+
+
 def test_same_rules_as_train_py():
     from src.models import train
     assert steps.RMSE_TOLERANCE == train.RMSE_TOLERANCE

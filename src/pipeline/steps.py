@@ -130,6 +130,9 @@ def package(selected_model_path, result: dict, out_dir) -> Path | None:
     and the regression tests read). A failing candidate is not written."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    # clear the previous run's candidate, so a FAIL never leaves an older model behind
+    for stale in ("model.joblib", "train_metrics.json", "pipeline_result.json"):
+        (out / stale).unlink(missing_ok=True)
     (out / "pipeline_result.json").write_text(json.dumps(result, indent=2))
     if result["decision"] != "PASS":
         return None
