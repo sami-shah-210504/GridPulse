@@ -105,7 +105,7 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [x] Feast feature store
 - [x] Training, tuning and MLflow tracking
 - [ ] Automated tests
-- [ ] Flask API and BentoML serving (Flask API in review; BentoML pending)
+- [x] Flask API and BentoML serving (docs/bentoml.md)
 - [x] Docker and Docker Compose
 - [ ] GitHub Actions CI/CD
 - [x] Airflow and Kubeflow pipelines (docs/pipelines.md)
@@ -163,6 +163,16 @@ python -m src.monitoring.monitor --shift-temperature 8 --demand-factor 1.2  # co
 ```
 
 Writes `reports/drift_report.json` (decision, per-feature PSI and KS, periods compared) and `reports/drift_report.html` (Evidently). Exit codes: `0` no drift, `99` drift detected, `1` error. Exit code 99 is what Airflow's `BashOperator` treats as "skipped", so drift is never retried as a failure.
+
+## BentoML
+
+The same model and input checks are also served with BentoML (`src/serving/bento_service.py`); both servers share `src/serving/predictor.py`, so they give identical answers.
+
+```bash
+docker compose --profile bento up --build -d && docker/smoke_test_bento.sh   # http://localhost:3001
+```
+
+Details: [docs/bentoml.md](docs/bentoml.md).
 
 ## Docker
 

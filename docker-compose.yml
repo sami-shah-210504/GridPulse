@@ -4,6 +4,7 @@
 #   docker compose --profile tracking up -d   # also a local MLflow server on :5000
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build   # development
 #   docker compose --profile monitoring up --build -d   # also Prometheus (:9090) and Grafana (:3000)
+#   docker compose --profile bento up --build -d        # the BentoML service on :3001
 services:
   api:
     build:
@@ -35,6 +36,24 @@ services:
       - "127.0.0.1:5000:5000"
     volumes:
       - mlflow-data:/mlflow
+    restart: unless-stopped
+
+  bento:
+    profiles: ["bento"]           # only started with --profile bento
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.bento
+      args:
+        MODEL_VERSION: ${MODEL_VERSION:-}
+        GIT_COMMIT: ${GIT_COMMIT:-}
+    image: gridpulse-bento:local
+    ports:
+      - "127.0.0.1:3001:3000"     # 3000 is Grafana's
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   prometheus:
