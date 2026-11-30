@@ -372,3 +372,10 @@ def test_open_mode_warns_at_start_up(artifacts, monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="gridpulse.api"):
         create_app(model=loaded, config=CFG)
     assert "API_KEY is not set" in caplog.text
+
+
+def test_responses_name_the_instance_that_served_them(client):
+    import socket
+    r = client.get("/health")
+    assert r.get_json()["instance"] == socket.gethostname()
+    assert r.headers["X-Served-By"] == socket.gethostname()

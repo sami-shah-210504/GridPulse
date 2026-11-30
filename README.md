@@ -109,7 +109,7 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [x] Docker and Docker Compose
 - [ ] GitHub Actions CI/CD
 - [ ] Airflow and Kubeflow pipelines
-- [ ] Kubernetes deployment
+- [x] Kubernetes deployment (local kind cluster: docs/kubernetes.md)
 - [x] AWS deployment (setup: docs/aws_deployment.md)
 - [ ] Monitoring (Prometheus, Grafana, Evidently)
 - [ ] Automated retraining, promotion and rollback
@@ -198,3 +198,7 @@ CI builds the image only after the `model-gate` job passes, runs it read-only an
 The API runs on Amazon ECS Fargate. `aws/gridpulse-stack.yaml` (CloudFormation) creates the network, ECR repository, ECS service, CloudWatch logs and alarm, and a GitHub OIDC deploy role; `.github/workflows/deploy.yml` builds, pushes, deploys and smoke-tests after CI passes on `main`. One-time setup, rollback, stopping and costs: [docs/aws_deployment.md](docs/aws_deployment.md).
 
 When `API_KEY` is set (it is in AWS, from SSM Parameter Store), `/predict` and `/model-info` need the header `X-API-Key`; `/health` stays open.
+
+## Kubernetes (local)
+
+`k8s/` runs the API image as a 2-replica Deployment behind a NodePort Service on a local [kind](https://kind.sigs.k8s.io/) cluster, with readiness and liveness probes, resource limits and a hardened, read-only pod. Setup and the scaling, restart and load-balancing demonstrations: [docs/kubernetes.md](docs/kubernetes.md).
