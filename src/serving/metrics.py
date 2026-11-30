@@ -28,9 +28,14 @@ from prometheus_client import (
     Counter,
     Gauge,
     Histogram,
+    disable_created_metrics,
     generate_latest,
     multiprocess,
 )
+
+# no *_created series: Prometheus does not need them, and the multi-worker output
+# (Gunicorn) has none, so the in-process output (tests, dev server) now matches it
+disable_created_metrics()
 
 # prometheus_client decides at import time whether to use the shared files
 MULTIPROCESS = bool(os.environ.get("PROMETHEUS_MULTIPROC_DIR"))

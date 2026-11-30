@@ -106,6 +106,11 @@ def test_rejected_requests_record_no_prediction(client):
     assert value("gridpulse_predictions_total") == n0
 
 
+def test_no_created_timestamps_are_exported(client):
+    # the same series with one worker (tests, dev server) as with several (Gunicorn)
+    assert "_created" not in client.get("/metrics").get_data(as_text=True)
+
+
 def test_scrapes_are_not_counted(client):
     client.get("/metrics")
     before = requests("/metrics", "GET", 200)
@@ -188,7 +193,8 @@ def test_alerts_and_dashboard_only_use_metrics_the_api_exports(client, loaded):
     used = referenced_names(exprs)
     assert used and used <= names, used - names
     # and every metric the API exports is shown somewhere
-    families = {re.sub(r"_(bucket|sum|count)$", "", n) for n in names if n.startswith("gridpulse_")}
+    families = {re.sub(r"_(bucket|sum|count)$", "", n) for n in names
+                if n.startswith("gridpulse_") and not n.endswith("_created")}
     shown = {re.sub(r"_(bucket|sum|count)$", "", n) for n in used}
     assert families <= shown, families - shown
 
