@@ -104,10 +104,10 @@ Some folders are still empty. They get filled as each part of the project is bui
 - [x] Preprocessing and feature engineering
 - [x] Feast feature store
 - [x] Training, tuning and MLflow tracking
-- [ ] Automated tests
+- [X] Automated tests
 - [x] Flask API and BentoML serving (docs/bentoml.md)
 - [x] Docker and Docker Compose
-- [ ] GitHub Actions CI/CD
+- [X] GitHub Actions CI/CD
 - [x] Airflow and Kubeflow pipelines (docs/pipelines.md)
 - [x] Kubernetes deployment (local kind cluster: docs/kubernetes.md)
 - [x] AWS deployment (setup: docs/aws_deployment.md)
