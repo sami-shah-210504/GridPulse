@@ -3,7 +3,6 @@ import lightgbm as lgb
 from sklearn.ensemble import RandomForestRegressor
 from xgboost import XGBRegressor
 
-from feature_store.retrieve import get_training_data
 from src.features.preprocessing import time_split
 
 SEED = 42
@@ -38,6 +37,10 @@ def make_model(name, params=None):
 
 def load_splits(cfg):
     """Feast training data, split chronologically with the shared time_split."""
+    # imported here so the rest of this module (make_model, xy) works without Feast,
+    # for example inside the Kubeflow pipeline's components
+    from feature_store.retrieve import get_training_data
+
     s = cfg["split"]
     return time_split(get_training_data(), s["train_frac"], s["val_frac"])
 

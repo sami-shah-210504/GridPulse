@@ -1,0 +1,14 @@
+# Environment for the Kubeflow pipeline (pipelines/kubeflow). Kept separate from
+# requirements.txt because kfp pins protobuf and other libraries differently from
+# Feast and MLflow. Training libraries use the same pins as requirements.txt
+# (tests/test_pipeline_steps.py checks this).
+kfp>=2.14,<3            # the run log records the exact version installed
+pandas==2.2.2
+numpy==2.5.5
+pyarrow==16.1.0
+pyyaml==6.0.1
+python-dotenv==1.0.1
+scikit-learn==1.5.1
+xgboost==2.1.0
+lightgbm==4.5.0
+joblib==1.6.0
