@@ -9,6 +9,10 @@ name: Deploy
 # - Manually (Actions > Deploy > Run workflow):
 #     action=deploy, image_tag empty  -> build and deploy the current main
 #     action=deploy, image_tag=<sha>  -> roll back to an image already in ECR
+#     action=deploy, model_alias=production
+#                                     -> build main around the MLflow registry's
+#                                        "production" model (Step 15: after a promotion
+#                                        or a registry rollback); tag <sha>-v<version>
 #     action=stop                     -> scale to 0 tasks (no running cost)
 #
 # Does nothing until the repository variables AWS_REGION and AWS_DEPLOY_ROLE_ARN exist.
@@ -29,6 +33,11 @@ on:
         description: Existing image tag (7-character commit SHA) to roll back to; leave empty to build main
         required: false
         default: ""
+      model_alias:
+        description: Model to build in - dvc (the model in dvc.lock) or production (the registry's production alias)
+        type: choice
+        options: [dvc, production]
+        default: dvc
 
 permissions:
   id-token: write      # for the OIDC sign-in to AWS
@@ -45,6 +54,7 @@ env:
   ECS_SERVICE: gridpulse-api
   TASK_FAMILY: gridpulse-api
   API_KEY_PARAMETER: /gridpulse/api-key
+  MLFLOW_TRACKING_URI: https://dagshub.com/sami-shah-210504/GridPulse.mlflow
 
 jobs:
   deploy:
@@ -73,15 +83,39 @@ jobs:
           aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
           echo "### Service stopped (0 tasks)" >> "$GITHUB_STEP_SUMMARY"
 
+      - uses: actions/setup-python@v5
+        if: github.event_name != 'workflow_dispatch' || (inputs.action == 'deploy' && inputs.image_tag == '')
+        with:
+          python-version-file: .python-version
+
+      - name: Fetch the production model from the registry
+        if: >-
+          github.event_name == 'workflow_dispatch' && inputs.action == 'deploy' &&
+          inputs.image_tag == '' && inputs.model_alias == 'production'
+        id: registry
+        env:
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.DAGSHUB_USER }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          pip install mlflow==3.18.0 pyyaml==6.0.1 python-dotenv==1.0.1 joblib==1.6.0
+          python -m src.serving.model_loader --alias production --metrics reports/train_metrics.json
+          version=$(python -c "import json; print(json.load(open('models/model_meta.json'))['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Production model: version $version"
+
       - name: Choose the image tag
         if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
         id: tag
         env:
           ROLLBACK_TAG: ${{ inputs.image_tag }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          MODEL_VERSION: ${{ steps.registry.outputs.version }}
         run: |
           if [ -n "$ROLLBACK_TAG" ]; then
             echo "tag=$ROLLBACK_TAG" >> "$GITHUB_OUTPUT"; echo "build=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$MODEL_VERSION" ]; then
+            # one tag per code and model pair (tags are immutable)
+            echo "tag=${HEAD_SHA::7}-v$MODEL_VERSION" >> "$GITHUB_OUTPUT"; echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "tag=${HEAD_SHA::7}" >> "$GITHUB_OUTPUT"; echo "build=true" >> "$GITHUB_OUTPUT"
           fi
@@ -109,13 +143,10 @@ jobs:
           echo "Image tag ${{ steps.tag.outputs.tag }} is not in ECR; nothing to roll back to." >&2
           exit 1
 
-      - uses: actions/setup-python@v5
-        if: steps.tag.outputs.build == 'true' && steps.exists.outputs.found != 'true'
-        with:
-          python-version-file: .python-version
-
       - name: Pull the approved model (not the datasets)
-        if: steps.tag.outputs.build == 'true' && steps.exists.outputs.found != 'true'
+        if: >-
+          steps.tag.outputs.build == 'true' && steps.exists.outputs.found != 'true' &&
+          steps.registry.outputs.version == ''
         env:
           DAGSHUB_USER: ${{ secrets.DAGSHUB_USER }}
           DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
@@ -131,8 +162,10 @@ jobs:
         env:
           IMAGE: ${{ steps.ecr.outputs.registry }}/gridpulse-api:${{ steps.tag.outputs.tag }}
           TAG: ${{ steps.tag.outputs.tag }}
+          MODEL_VERSION: ${{ steps.registry.outputs.version }}
         run: |
-          docker build -f docker/Dockerfile.api --build-arg GIT_COMMIT="$TAG" -t "$IMAGE" .
+          docker build -f docker/Dockerfile.api --build-arg GIT_COMMIT="$TAG" \
+            --build-arg MODEL_VERSION="$MODEL_VERSION" -t "$IMAGE" .
           docker push "$IMAGE"
 
       - name: Register a task definition revision with this image
@@ -224,10 +257,12 @@ jobs:
           URL: ${{ steps.endpoint.outputs.url }}
           TAG: ${{ steps.tag.outputs.tag }}
           ARN: ${{ steps.taskdef.outputs.arn }}
+          MODEL_VERSION: ${{ steps.registry.outputs.version }}
         run: |
           {
             echo "### Deployed gridpulse-api:$TAG"
             echo "- Endpoint: $URL (send the API key as \`X-API-Key\`)"
             echo "- Task definition: \`$ARN\`"
+            if [ -n "$MODEL_VERSION" ]; then echo "- Model: registry version $MODEL_VERSION (alias production)"; fi
             echo "- Roll back: Actions > Deploy > Run workflow, image_tag = an earlier tag"
           } >> "$GITHUB_STEP_SUMMARY"

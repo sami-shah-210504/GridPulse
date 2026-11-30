@@ -379,3 +379,12 @@ def test_responses_name_the_instance_that_served_them(client):
     r = client.get("/health")
     assert r.get_json()["instance"] == socket.gethostname()
     assert r.headers["X-Served-By"] == socket.gethostname()
+
+
+def test_registry_metrics_file_describes_the_registered_run():
+    out = model_loader.run_metrics(
+        {"model": "xgboost", "seed": "42"}, {"stage": "pipeline"},
+        {"test_r2": 0.9753, "test_rmse": 513.9, "val_r2": 0.98}, FEATURE_COLS, "5")
+    assert out["selected"] == "xgboost" and out["features"] == FEATURE_COLS
+    assert out["test"] == {"r2": 0.9753, "rmse": 513.9} and "version 5" in out["source"]
+    assert model_loader.run_metrics({}, {}, {}, ["a"], "1")["test"] is None
