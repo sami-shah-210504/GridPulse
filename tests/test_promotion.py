@@ -210,16 +210,33 @@ def test_latest_window_takes_the_newest_hours():
 
 
 def test_accuracy_as_expected_on_new_hours():
-    result = perf.check(GOOD, COLS, perf.latest_window(FEATS, 168), REFERENCE, min_r2=0.9)
+    result = perf.check(GOOD, COLS, perf.latest_window(FEATS, 168), REFERENCE)
     assert not result["degraded"] and result["rows"] == 168
 
 
 def test_changed_demand_is_reported_as_degraded():
     w = perf.latest_window(FEATS, 168)
     w[pp.TARGET] = w[pp.TARGET] * 1.2
-    result = perf.check(GOOD, COLS, w, REFERENCE, min_r2=0.9)
+    result = perf.check(GOOD, COLS, w, REFERENCE)
     assert result["degraded"] and result["rmse_ratio"] > perf.MAX_RMSE_RATIO
     assert any("test RMSE" in r for r in result["reasons"])
+
+
+def test_a_quiet_week_with_ordinary_errors_is_not_degraded():
+    # demand that hardly varies (a holiday week): the same size of error gives a low R2,
+    # which is why R2 is reported but does not decide
+    w = perf.latest_window(FEATS, 168)
+    rng = np.random.default_rng(0)
+    w[pp.TARGET] = 22000 + rng.normal(0, 50, len(w))
+    errors = rng.normal(0, 0.9 * REFERENCE["rmse"], len(w))
+
+    class OrdinaryErrors:
+        def predict(self, X):
+            return w[pp.TARGET].to_numpy() + errors
+
+    result = perf.check(OrdinaryErrors(), COLS, w, REFERENCE)
+    assert result["window"]["r2"] < 0.95 and result["rmse_ratio"] < perf.MAX_RMSE_RATIO
+    assert not result["degraded"]
 
 
 def test_performance_command_exit_codes(tmp_path):
@@ -228,7 +245,7 @@ def test_performance_command_exit_codes(tmp_path):
     joblib.dump(GOOD, model)
     metrics.write_text(json.dumps({"features": COLS, "test": REFERENCE}))
     args = ["--features-path", str(feats), "--model-path", str(model), "--metrics-path",
-            str(metrics), "--min-r2", "0.9", "--report", str(tmp_path / "r.json")]
+            str(metrics), "--report", str(tmp_path / "r.json")]
     assert perf.main(args) == perf.EXIT_OK
     assert perf.main(args + ["--demand-factor", "1.2"]) == perf.EXIT_DEGRADED
     assert json.loads((tmp_path / "r.json").read_text())["demand_factor"] == 1.2

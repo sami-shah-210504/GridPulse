@@ -14,8 +14,11 @@ changed; this asks whether the predictions got worse, which drift alone cannot t
                                                                # what the inputs suggest
 
 Degraded when the window's RMSE is more than MAX_RMSE_RATIO (1.5) times the recorded test
-RMSE, or its R2 falls below the quality gate's min_r2. One week of hourly data is noisy,
-hence the margin. Writes reports/performance_report.json.
+RMSE; one week of hourly data is noisy, hence the margin. R2 is reported but does not
+decide: it divides by the spread of demand in the window, and one week has a much
+narrower spread than the 15-week test period, so a model with an ordinary error still
+scores a low R2 (the Christmas week of 2024: RMSE only 1.14 x the test RMSE, MAPE 1.7%,
+but R2 0.926). Writes reports/performance_report.json.
 
 Exit codes (like the drift check, so Airflow can tell them apart):
     0   accuracy as expected
@@ -53,7 +56,7 @@ def latest_window(df: pd.DataFrame, hours: int) -> pd.DataFrame:
     return df[df["timestamp"] > end - pd.Timedelta(hours=hours)].reset_index(drop=True)
 
 
-def check(model, features: list[str], window: pd.DataFrame, reference: dict, min_r2: float,
+def check(model, features: list[str], window: pd.DataFrame, reference: dict,
           max_rmse_ratio: float = MAX_RMSE_RATIO) -> dict:
     metrics = compute_metrics(window[TARGET], model.predict(window[features]))
     ratio = metrics["rmse"] / reference["rmse"]
@@ -61,11 +64,9 @@ def check(model, features: list[str], window: pd.DataFrame, reference: dict, min
     if ratio > max_rmse_ratio:
         reasons.append(f"RMSE {metrics['rmse']:.1f} is {ratio:.2f} x the test RMSE "
                        f"{reference['rmse']:.1f} (limit {max_rmse_ratio:g} x)")
-    if metrics["r2"] < min_r2:
-        reasons.append(f"R2 {metrics['r2']:.4f} below the quality gate {min_r2}")
     return {"degraded": bool(reasons), "reasons": reasons, "window": metrics,
             "reference_test": {k: reference[k] for k in ("r2", "rmse", "mae", "mape") if k in reference},
-            "rmse_ratio": ratio, "max_rmse_ratio": max_rmse_ratio, "min_r2": min_r2,
+            "rmse_ratio": ratio, "max_rmse_ratio": max_rmse_ratio,
             "rows": len(window), "start": str(window["timestamp"].min()),
             "end": str(window["timestamp"].max())}
 
@@ -78,7 +79,6 @@ def main(argv=None) -> int:
     ap.add_argument("--features-path", default=str(ROOT / cfg["data"]["processed_path"]))
     ap.add_argument("--model-path", default=str(model_loader.DEFAULT_MODEL_PATH))
     ap.add_argument("--metrics-path", default=str(model_loader.DEFAULT_METRICS_PATH))
-    ap.add_argument("--min-r2", type=float, default=cfg["model"]["min_r2"])
     ap.add_argument("--max-rmse-ratio", type=float, default=MAX_RMSE_RATIO)
     ap.add_argument("--demand-factor", type=float, default=1.0,
                     help="multiply the actual demand (simulation of a changed relationship)")
@@ -96,8 +96,7 @@ def main(argv=None) -> int:
             raise ValueError(f"only {len(window)} rows in the window")
         if args.demand_factor != 1.0:
             window[TARGET] = window[TARGET] * args.demand_factor
-        result = check(loaded.model, loaded.features, window, reference, args.min_r2,
-                       args.max_rmse_ratio)
+        result = check(loaded.model, loaded.features, window, reference, args.max_rmse_ratio)
     except (ValueError, KeyError, FileNotFoundError, model_loader.ModelNotAvailable) as exc:
         log.error("%s", exc)
         return EXIT_ERROR

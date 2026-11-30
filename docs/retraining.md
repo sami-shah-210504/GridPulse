@@ -16,7 +16,7 @@ rollback (by hand, any time):  python -m src.models.promote --rollback
 | Check | Command | Retrains when |
 | --- | --- | --- |
 | Input drift | `python -m src.monitoring.monitor` | PSI shows a significant shift in at least 30% of the monitored inputs (exit 99) |
-| Live accuracy | `python -m src.monitoring.performance` | On the latest 168 labelled hours, the served model's RMSE is more than 1.5 x its recorded test RMSE, or its R2 is below the gate's `min_r2` (exit 98) |
+| Live accuracy | `python -m src.monitoring.performance` | On the latest 168 labelled hours, the served model's RMSE is more than 1.5 x its recorded test RMSE (exit 98). R2 is reported only: a single week's narrow spread of demand lowers it even for ordinary errors |
 | By hand | Trigger the DAG with `force_retrain: true` | Always |
 
 Drift says the inputs changed; it does not say the model got worse. The accuracy check
