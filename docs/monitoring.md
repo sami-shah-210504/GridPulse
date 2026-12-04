@@ -21,6 +21,9 @@ API (Gunicorn, 2 workers) --GET /metrics every 5 s--> Prometheus --> alert rules
 | `gridpulse_predicted_demand_mwh` | histogram | | Distribution of the model's output (MWh) |
 | `gridpulse_model_info` | gauge (1) | `version`, `algorithm` | Which model is serving |
 | `gridpulse_model_loaded` | gauge | | 0 when the API runs without a model |
+| `gridpulse_process_cpu_seconds_total` | counter | | CPU time of the Gunicorn master and workers (resource use) |
+| `gridpulse_process_resident_memory_bytes` | gauge | | Their resident memory |
+| `gridpulse_processes` | gauge | | Master plus workers (3 expected) |
 
 - `endpoint` is the route (`/predict`), never the raw URL; unknown paths are counted as
   `unmatched`, so scanners cannot create unbounded label values.

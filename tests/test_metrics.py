@@ -262,3 +262,33 @@ def test_traffic_rows_are_valid_and_bad_bodies_are_rejected(client):
     assert good[0]["demand_lag_1"] == pytest.approx(base["demand_lag_1"] * 0.8, rel=0.06)
     for _ in range(6):
         assert client.post("/predict", json=traffic.bad_body(base, rng)).status_code == 422
+
+
+
+# --- resource utilisation ------------------------------------------------------------
+
+def test_cpu_and_memory_of_the_api_processes_are_exported(client):
+    text = client.get("/metrics").get_data(as_text=True)
+    for name in ("gridpulse_process_cpu_seconds_total", "gridpulse_process_resident_memory_bytes",
+                 "gridpulse_processes"):
+        assert name in text, name
+    assert value("gridpulse_process_resident_memory_bytes") > 10_000_000      # tens of MB at least
+    assert value("gridpulse_process_cpu_seconds_total") > 0
+    assert value("gridpulse_processes") >= 1
+
+
+def test_the_process_tree_includes_the_workers():
+    # under Gunicorn the collector starts at the master and adds its children (the workers)
+    import os
+    import subprocess
+    import sys
+
+    from src.serving import metrics
+    if not os.path.isdir("/proc"):
+        pytest.skip("needs /proc (Linux)")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+    try:
+        pids = metrics.PROCESSES.pids(os.getpid())
+        assert os.getpid() in pids and child.pid in pids
+    finally:
+        child.kill()
