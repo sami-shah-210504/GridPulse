@@ -81,5 +81,71 @@ def render() -> tuple[bytes, str]:
     if MULTIPROCESS:
         registry = CollectorRegistry()
         multiprocess.MultiProcessCollector(registry)
+        registry.register(PROCESSES)
         return generate_latest(registry), CONTENT_TYPE_LATEST
     return generate_latest(REGISTRY), CONTENT_TYPE_LATEST
+
+
+
+# --- Resource utilisation (CPU and memory of the API's processes) -----------------
+# Under Gunicorn the master and its workers are separate processes; this sums them,
+# read from /proc on Linux (no extra library). Elsewhere it reports this process only.
+
+class ProcessTreeCollector:
+    """gridpulse_process_cpu_seconds_total, gridpulse_process_resident_memory_bytes and
+    gridpulse_processes for the Gunicorn master and its workers (or this process)."""
+
+    def __init__(self, proc: str = "/proc"):
+        self.proc = proc
+        self.ticks = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+        self.page = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+
+    def _stat(self, pid: int):
+        """(parent pid, CPU seconds) from /proc/<pid>/stat, or None if it is gone."""
+        try:
+            with open(f"{self.proc}/{pid}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            return None
+        return int(fields[1]), (int(fields[11]) + int(fields[12])) / self.ticks
+
+    def _rss(self, pid: int) -> int:
+        try:
+            with open(f"{self.proc}/{pid}/statm") as f:
+                return int(f.read().split()[1]) * self.page
+        except (OSError, IndexError, ValueError):
+            return 0
+
+    def pids(self, root: int) -> list[int]:
+        """root and its direct children (Gunicorn's workers)."""
+        found = [root]
+        try:
+            names = os.listdir(self.proc)
+        except OSError:
+            return found
+        for name in names:
+            if name.isdigit() and int(name) != root:
+                st = self._stat(int(name))
+                if st and st[0] == root:
+                    found.append(int(name))
+        return found
+
+    def collect(self):
+        from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
+        if not os.path.isdir(self.proc):
+            return
+        root = os.getppid() if MULTIPROCESS else os.getpid()   # Gunicorn master, or this process
+        pids = self.pids(root)
+        cpu = sum((self._stat(p) or (0, 0.0))[1] for p in pids)
+        rss = sum(self._rss(p) for p in pids)
+        yield CounterMetricFamily("gridpulse_process_cpu_seconds",
+                                  "CPU time used by the API's processes (seconds)", value=cpu)
+        yield GaugeMetricFamily("gridpulse_process_resident_memory_bytes",
+                                "Resident memory of the API's processes (bytes)", value=rss)
+        yield GaugeMetricFamily("gridpulse_processes",
+                                "Number of API processes (Gunicorn master and workers)", value=len(pids))
+
+
+PROCESSES = ProcessTreeCollector()
+if not MULTIPROCESS:
+    REGISTRY.register(PROCESSES)
