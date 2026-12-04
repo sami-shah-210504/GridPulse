@@ -71,7 +71,7 @@ stages:
       size: 780
     - path: configs/pipeline_config.yaml
       hash: md5
-      md5: 78418b8b062c188590850bc4f56e8551
+      md5: 1aaa9e2253105102d71e935e488c8a99
       size: 451
     - path: data/processed/energy_features.parquet
       hash: md5
