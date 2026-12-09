@@ -142,6 +142,7 @@ python -m src.serving.model_loader --alias candidate          # optional: fetch 
 | `GET /health` | 200 with the model version, or 503 if no model is loaded (use as the readiness probe) |
 | `GET /model-info` | Model version, algorithm, file SHA-256, feature list, test metrics |
 | `POST /predict` | Forecasts in MWh |
+| `GET /` | A browser page: edit the hour, weather and recent demand, press **Forecast demand** |
 
 `/predict` accepts either ready-made feature rows (`{"instances": [{...28 features...}]}`, up to 500) or the last 168 hours of demand and weather plus the weather for the next hour (`{"history": [...], "next": {...}}`). With `history`, the API builds the features with the same `build_features()` used in training. Timestamps are UTC.
 

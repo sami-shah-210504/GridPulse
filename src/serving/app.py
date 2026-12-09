@@ -4,6 +4,7 @@
     GET  /model-info  model version, algorithm, file hash, features, test metrics
     POST /predict     forecasts; see src/serving/inputs.py for the two request shapes
     GET  /metrics     Prometheus metrics (src/serving/metrics.py)
+    GET  /            a small browser page that calls the three routes above (src/serving/ui.py)
 
 Development:  python -m src.serving.app            (Flask dev server, port 8000)
 Production:   gunicorn -w 2 -b 0.0.0.0:8000 "src.serving.app:create_app()"
@@ -33,13 +34,13 @@ import uuid
 from flask import Flask, Response, g, jsonify, request
 from werkzeug.exceptions import HTTPException
 
-from src.serving import inputs, metrics, model_loader, predictor
+from src.serving import inputs, metrics, model_loader, predictor, ui
 from src.utils.config import load_config
 from src.utils.logger import get_logger
 
 logger = get_logger("gridpulse.api")
 MAX_BODY_BYTES = 1_000_000
-QUIET_PATHS = ("/health", "/metrics")   # not logged when they succeed
+QUIET_PATHS = ("/health", "/metrics", "/")   # not logged when they succeed
 # the container's hostname: the pod name in Kubernetes, the task's in ECS. Reported in
 # /health and the X-Served-By header so load balancing across replicas can be seen.
 INSTANCE = socket.gethostname()
@@ -119,6 +120,15 @@ def create_app(model: model_loader.LoadedModel | None = None, config: dict | Non
     def _unexpected(exc: Exception):
         logger.exception("Unhandled error (request_id=%s)", getattr(g, "request_id", "-"))
         return _error(500, "internal_error", "unexpected server error")
+
+    @app.get("/")
+    def page():
+        # open like /health: the page holds no data, and its own calls carry the key
+        response = Response(ui.render(cfg["features"]["base_temp_c"]), content_type="text/html; charset=utf-8")
+        response.headers["Content-Security-Policy"] = ui.CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     @app.get("/health")
     def health():
